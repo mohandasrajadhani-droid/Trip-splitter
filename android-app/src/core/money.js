@@ -55,6 +55,7 @@ export function formatMoney(minor, cur, opts = {}) {
   const [i, f] = dec.split('.');
   const num = groupInt(i, locale) + (f !== undefined ? decimalSep(locale) + f : '');
   const neg = (minor || 0) < 0 ? '−' : '';
+  if (opts.trim && f !== undefined && /^0+$/.test(f)) return formatMoney(minor, cur, { ...opts, trim: false }).replace(new RegExp('\\' + decimalSep(locale) + '0+(?=\\D*$)'), '');
   const sym = cur.symbol || cur.code;
   const symIsCode = /^[A-Z]{2,4}$/.test(sym);
   if (style === 'plain') return neg + num;

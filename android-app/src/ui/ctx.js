@@ -6,5 +6,5 @@ export const S = {
   store: null, view: 'home', tripId: null, tab: 'summary', prefs: { style: 'symbol_code', locale: 'en-IN' },
   filters: { cat: '', payer: '', q: '' }, refresh: async () => {}
 };
-export const money = (v, code, style) => formatMoney(v, curOf(code), { style: style || S.prefs.style, locale: S.prefs.locale });
+export const money = (v, code, style, trim) => formatMoney(v, curOf(code), { style: style || S.prefs.style, locale: S.prefs.locale, trim });
 export { dmy } from '../core/reports.js';
