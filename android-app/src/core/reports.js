@@ -5,6 +5,11 @@ import { curOf, getCurrency } from './currency.js';
 import { memberStatement } from './engine.js';
 
 export const dmy = iso => { if (!iso) return ''; const [y, m, d] = String(iso).slice(0, 10).split('-'); return `${d}-${m}-${y}`; };
+/** "Fund · Cash", "Anil", or "Anil ₹2,000 + Biju ₹500 + Fund ₹500". */
+export function payerText(e, nm, cur) {
+  if (e.payers?.length) return e.payers.map(p => `${p.payer_type === 'fund' ? 'Fund' : nm(p.member_id)} ${formatMoney(p.amount_minor, cur, { style: 'symbol', trim: true })}`).join(' + ');
+  return e.paid_by_type === 'fund' ? 'Fund · ' + MODE[e.payment_mode] : nm(e.paid_by_member_id);
+}
 const MODE = { cash: 'Cash', upi: 'UPI', bank: 'Bank', card: 'Card', other: 'Other' };
 
 export function reportCatalog() {
@@ -26,6 +31,8 @@ export function buildReport(kind, snap, calc, opts = {}) {
         { item: 'Expenses paid from the fund', amount: calc.totals.fund_expenses },
         { item: 'Expenses paid by members personally', amount: calc.totals.personal_expenses },
         { item: 'Total expenses', amount: calc.totals.expenses },
+        { item: 'Income received (deposits returned, cashback…)', amount: calc.totals.income || 0 },
+        { item: 'Net spent (expenses − income)', amount: calc.totals.net_spent ?? calc.totals.expenses },
         { item: 'Refunds paid to members', amount: calc.totals.refunded },
         { item: 'Cash in hand (fund balance)', amount: calc.totals.cash },
         { item: 'Still to collect from members', amount: calc.totals.outstanding },
@@ -35,7 +42,7 @@ export function buildReport(kind, snap, calc, opts = {}) {
       rows: calc.byDate.map(([d, a]) => ({ date: dmy(d), count: snap.expenses.filter(e => e.date === d).length, amount: a })), total: { date: 'Total', count: snap.expenses.length, amount: calc.totals.expenses } };
     case 'category': return { ...head, title: 'Category-wise expenses', columns: [{ key: 'cat', label: 'Category' }, { key: 'pct', label: '%', align: 'right' }, { key: 'amount', label: 'Amount', money: true }],
       rows: calc.byCategory.map(([c, a]) => ({ cat: c, pct: calc.totals.expenses ? (a * 100 / calc.totals.expenses).toFixed(1) : '0', amount: a })), total: { cat: 'Total', pct: '100', amount: calc.totals.expenses } };
-    case 'members': return { ...head, title: 'Member balances', columns: [{ key: 'name', label: 'Member' }, { key: 'advances', label: 'Advance', money: true }, { key: 'personal', label: 'Paid personally', money: true },
+    case 'members': return { ...head, title: 'Member balances', columns: [{ key: 'name', label: 'Member' }, { key: 'advances', label: 'Advance', money: true }, { key: 'personal', label: 'Paid personally (net)', money: true },
       { key: 'paid_in', label: 'Paid to organiser', money: true }, { key: 'share', label: 'Share', money: true }, { key: 'refunds', label: 'Refunded', money: true }, { key: 'balance', label: 'Balance', money: true }, { key: 'status', label: 'Status' }],
       rows: calc.members.map(m => ({ ...m, name: m.name + (m.is_organiser ? ' (organiser)' : ''), status: m.is_organiser ? 'organiser' : m.status === 'owes' ? 'to pay' : m.status === 'gets_back' ? 'to refund' : 'settled' })),
       total: { name: 'Total', advances: calc.totals.advances, personal: calc.totals.personal_expenses, paid_in: calc.totals.received, share: calc.totals.shares, refunds: calc.totals.refunded, balance: calc.totals.member_balance_sum, status: '' },
@@ -58,10 +65,11 @@ export function buildReport(kind, snap, calc, opts = {}) {
         `Sum of member balances: ${formatMoney(calc.totals.member_balance_sum, cur)}`, calc.reconciled ? 'Result: RECONCILED' : 'Result: NOT RECONCILED — ' + calc.problems.join('; ')] };
     case 'expenses': return { ...head, title: 'Expense register', columns: [{ key: 'date', label: 'Date' }, { key: 'desc', label: 'Description' }, { key: 'cat', label: 'Category' }, { key: 'payer', label: 'Paid by' },
       { key: 'orig', label: 'Original' }, { key: 'rate', label: 'Rate' }, { key: 'amount', label: `Amount (${t.base_currency_code})`, money: true }, { key: 'split', label: 'Split' }],
-      rows: snap.expenses.map(e => ({ date: dmy(e.date), desc: e.description, cat: e.category_name, payer: e.paid_by_type === 'fund' ? 'Fund · ' + MODE[e.payment_mode] : nm(e.paid_by_member_id),
+      rows: snap.expenses.map(e => ({ date: dmy(e.date), desc: (e.kind === 'income' ? 'INCOME: ' : '') + (e.description || ''), cat: e.category_name, payer: payerText(e, nm, cur),
         orig: e.original_currency_code !== t.base_currency_code ? formatMoney(e.original_amount_minor, curOf(e.original_currency_code), { style: 'code' }) : '',
         rate: e.original_currency_code !== t.base_currency_code ? `${e.exchange_rate} (${dmy(e.exchange_rate_date)}, ${e.exchange_rate_source})` : '',
-        amount: e.converted_amount_minor, split: `${e.split_mode} · ${e.shares.length}/${snap.members.length}` })), total: { date: 'Total', amount: calc.totals.expenses } };
+        amount: e.kind === 'income' ? -e.converted_amount_minor : e.converted_amount_minor, split: `${e.split_mode} · ${e.shares.length}/${snap.members.length}` })), total: { date: 'Net total', amount: calc.totals.net_spent ?? calc.totals.expenses },
+      notes: ['Income entries are shown as negative amounts.'] };
     case 'statement': {
       const st = memberStatement(snap, opts.memberId), m = snap.members.find(x => x.id === opts.memberId);
       return { ...head, title: `Statement — ${m?.name || ''}`, columns: [{ key: 'date', label: 'Date' }, { key: 'text', label: 'Entry' }, { key: 'credit', label: 'Credit', money: true }, { key: 'debit', label: 'Debit', money: true }, { key: 'balance', label: 'Balance', money: true }],

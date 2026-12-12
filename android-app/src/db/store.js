@@ -152,8 +152,9 @@ export class Store {
       await this._checkMemberDup(d, tripId, name, pn);
       const id = m.id || uid(), now = nowIso();
       if (m.is_organiser) await d.run('UPDATE members SET is_organiser=0 WHERE trip_id=?', [tripId]);
-      await d.run('INSERT INTO members (id, trip_id, name, phone, phone_norm, is_organiser, notes, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-        [id, tripId, name, phone, pn, m.is_organiser ? 1 : 0, m.notes || '', now, now]);
+      const du = String(m.default_units ?? '1').trim() || '1'; if (parseUnits(du) === null || parseUnits(du) <= 0) fail('Default share must be a number above zero, like 1, 0.5 or 3.');
+      await d.run('INSERT INTO members (id, trip_id, name, phone, phone_norm, is_organiser, notes, default_units, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [id, tripId, name, phone, pn, m.is_organiser ? 1 : 0, m.notes || '', du, now, now]);
       await this._audit(d, tripId, 'member', id, 'create', null, { name, phone });
       return id;
     });
@@ -185,7 +186,8 @@ export class Store {
       await this._checkMemberDup(d, o.trip_id, name, pn, id);
       const org = m.is_organiser === undefined ? o.is_organiser : m.is_organiser ? 1 : 0;
       if (org && !o.is_organiser) await d.run('UPDATE members SET is_organiser=0 WHERE trip_id=?', [o.trip_id]);
-      await d.run('UPDATE members SET name=?, phone=?, phone_norm=?, is_organiser=?, notes=?, updated_at=? WHERE id=?', [name, phone, pn, org, m.notes ?? o.notes, nowIso(), id]);
+      const du = String(m.default_units ?? o.default_units ?? '1').trim() || '1'; if (parseUnits(du) === null || parseUnits(du) <= 0) fail('Default share must be a number above zero, like 1, 0.5 or 3.');
+      await d.run('UPDATE members SET name=?, phone=?, phone_norm=?, is_organiser=?, notes=?, default_units=?, updated_at=? WHERE id=?', [name, phone, pn, org, m.notes ?? o.notes, du, nowIso(), id]);
       await this._audit(d, o.trip_id, 'member', id, 'update', o, m);
     });
   }
@@ -200,7 +202,7 @@ export class Store {
   }
   allPhotoFiles() { return this.read(async d => (await d.all("SELECT photo_file FROM members WHERE photo_file<>''")).map(r => r.photo_file)); }
   async memberUsage(id) {
-    return this.read(async d => (await d.all(`SELECT (SELECT COUNT(*) FROM advances WHERE member_id=?1) a, (SELECT COUNT(*) FROM expenses WHERE paid_by_member_id=?1) p,
+    return this.read(async d => (await d.all(`SELECT (SELECT COUNT(*) FROM advances WHERE member_id=?1) a, (SELECT COUNT(*) FROM expenses WHERE paid_by_member_id=?1) + (SELECT COUNT(*) FROM expense_payers WHERE member_id=?1) p,
       (SELECT COUNT(*) FROM expense_shares WHERE member_id=?1) s, (SELECT COUNT(*) FROM settlements WHERE member_id=?1) t`, [id]))[0]);
   }
   async deleteMember(id) {
@@ -325,9 +327,28 @@ export class Store {
       const s = shares.reduce((a, x) => a + x.share_minor, 0);
       if (s !== converted) fail(`Exact amounts must add up to the expense total in ${base.code}.`, 'exact_mismatch');
     } else fail('Unknown split type.');
-    if (e.paid_by_type === 'member') { if (!memberIds.has(e.paid_by_member_id)) fail('Choose who paid.'); }
+    const kind = e.kind === 'income' ? 'income' : 'expense';
+    let payers = null;
+    if (e.paid_by_type === 'multi') {
+      if (kind === 'income') fail('Income can be received by one person or the fund only.');
+      if (oc.code !== base.code) fail(`Several payers works with amounts in ${base.code} only.`);
+      const L = (e.payers || []).filter(x => x && x.amount_minor);
+      if (L.length < 2) fail('Enter the amount for at least two payers, or choose a single payer.');
+      const seen = new Set();
+      for (const x of L) {
+        if (!Number.isInteger(x.amount_minor) || x.amount_minor <= 0) fail('Each payer amount must be above zero.');
+        const k = x.type === 'fund' ? '#fund' : x.member_id;
+        if (x.type !== 'fund' && !memberIds.has(x.member_id)) fail('A payer is not part of this trip.');
+        if (seen.has(k)) fail('The same payer is listed twice.'); seen.add(k);
+      }
+      const sum = L.reduce((a, x) => a + x.amount_minor, 0);
+      if (sum !== converted) fail(`The payers' amounts must add up to the bill (${sum} vs ${converted}).`, 'payers_mismatch');
+      if (!L.some(x => x.type !== 'fund')) fail('Choose at least one member among the payers.');
+      payers = L.map(x => ({ type: x.type === 'fund' ? 'fund' : 'member', member_id: x.type === 'fund' ? null : x.member_id, amount_minor: x.amount_minor }));
+    }
+    else if (e.paid_by_type === 'member') { if (!memberIds.has(e.paid_by_member_id)) fail(kind === 'income' ? 'Choose who received it.' : 'Choose who paid.'); }
     else if (e.paid_by_type !== 'fund') fail('Choose who paid.');
-    return { converted, rate, source, rateDate, shares, mode, oc };
+    return { converted, rate, source, rateDate, shares, mode, oc, kind, payers };
   }
 
   async saveExpense(tripId, e) {
@@ -337,26 +358,31 @@ export class Store {
     if (e.legacy_shares) p.shares = e.legacy_shares; // migration keeps historical shares exactly
     return this.tx(async d => {
       const now = nowIso(), id = e.id || uid();
-      const mode = e.paid_by_type === 'fund' ? (MODES.includes(e.payment_mode) ? e.payment_mode : 'cash') : (e.payment_mode || 'cash');
-      const acc = e.paid_by_type === 'fund' ? await this._account(d, tripId, mode) : null;
+      const fundPart = p.payers ? (p.payers.find(x => x.type === 'fund')?.amount_minor || 0) : e.paid_by_type === 'fund' ? p.converted : 0;
+      const mode = fundPart ? (MODES.includes(e.payment_mode) ? e.payment_mode : 'cash') : (e.payment_mode || 'cash');
+      const acc = fundPart ? await this._account(d, tripId, mode) : null;
+      // several payers: stored as a member-paid row (first member) plus the expense_payers lines
+      const pbType = p.payers ? 'member' : e.paid_by_type, pbMember = p.payers ? p.payers.find(x => x.type === 'member').member_id : e.paid_by_type === 'member' ? e.paid_by_member_id : null;
       let cat = e.category_id;
       if (!cat || !(await d.all('SELECT id FROM categories WHERE id=?', [cat])).length) cat = 'cat-other';
-      const vals = [e.date, cat, e.description || '', e.paid_by_type, e.paid_by_type === 'member' ? e.paid_by_member_id : null, acc, mode, e.reference || '', e.notes || '', p.mode,
-        e.original_amount_minor, p.oc.code, p.rate, p.converted, p.rateDate, p.source, now];
+      const vals = [e.date, cat, e.description || '', pbType, pbMember, acc, mode, e.reference || '', e.notes || '', p.mode,
+        e.original_amount_minor, p.oc.code, p.rate, p.converted, p.rateDate, p.source, p.kind, now];
       let before = null;
       if (e.id) {
         before = (await d.all('SELECT * FROM expenses WHERE id=? AND trip_id=?', [id, tripId]))[0]; if (!before) fail('Expense not found.', 'notfound');
         await d.run(`UPDATE expenses SET date=?, category_id=?, description=?, paid_by_type=?, paid_by_member_id=?, account_id=?, payment_mode=?, reference=?, notes=?, split_mode=?,
-          original_amount_minor=?, original_currency_code=?, exchange_rate=?, converted_amount_minor=?, exchange_rate_date=?, exchange_rate_source=?, updated_at=? WHERE id=?`, [...vals, id]);
+          original_amount_minor=?, original_currency_code=?, exchange_rate=?, converted_amount_minor=?, exchange_rate_date=?, exchange_rate_source=?, kind=?, updated_at=? WHERE id=?`, [...vals, id]);
         await d.run('DELETE FROM expense_shares WHERE expense_id=?', [id]);
+        await d.run('DELETE FROM expense_payers WHERE expense_id=?', [id]);
       } else {
         await d.run(`INSERT INTO expenses (date, category_id, description, paid_by_type, paid_by_member_id, account_id, payment_mode, reference, notes, split_mode,
-          original_amount_minor, original_currency_code, exchange_rate, converted_amount_minor, exchange_rate_date, exchange_rate_source, updated_at, id, trip_id, created_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [...vals, id, tripId, now]);
+          original_amount_minor, original_currency_code, exchange_rate, converted_amount_minor, exchange_rate_date, exchange_rate_source, kind, updated_at, id, trip_id, created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [...vals, id, tripId, now]);
       }
       if (e.recurring_id !== undefined) await d.run('UPDATE expenses SET recurring_id=? WHERE id=?', [e.recurring_id || null, id]);
       for (const s of p.shares) await d.run('INSERT INTO expense_shares (expense_id, member_id, units, exact_minor, share_minor) VALUES (?,?,?,?,?)', [id, s.member_id, s.units, s.exact_minor, s.share_minor]);
-      await this._fund(d, tripId, 'expense', id, acc, e.date, 'out', acc ? p.converted : 0);
+      for (const x of p.payers || []) await d.run('INSERT INTO expense_payers (expense_id, payer_type, member_id, amount_minor) VALUES (?,?,?,?)', [id, x.type, x.member_id, x.amount_minor]);
+      await this._fund(d, tripId, 'expense', id, acc, e.date, p.kind === 'income' ? 'in' : 'out', fundPart);
       if (p.source === 'manual' && !e.legacy_shares) {
         const ex = await d.all('SELECT id FROM exchange_rates WHERE trip_id=? AND from_code=? AND rate=? AND rate_date=?', [tripId, p.oc.code, p.rate, p.rateDate]);
         if (!ex.length) await d.run('INSERT INTO exchange_rates (id, trip_id, from_code, to_code, rate, rate_date, source, note, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -531,6 +557,9 @@ export class Store {
       const shares = await d.all('SELECT s.* FROM expense_shares s JOIN expenses e ON e.id=s.expense_id WHERE e.trip_id=?', [tripId]);
       const byExp = new Map(); for (const s of shares) { if (!byExp.has(s.expense_id)) byExp.set(s.expense_id, []); byExp.get(s.expense_id).push(s); }
       for (const e of expenses) e.shares = byExp.get(e.id) || [];
+      const payers = await d.all('SELECT p.* FROM expense_payers p JOIN expenses e ON e.id=p.expense_id WHERE e.trip_id=? ORDER BY p.id', [tripId]);
+      const byP = new Map(); for (const x of payers) { if (!byP.has(x.expense_id)) byP.set(x.expense_id, []); byP.get(x.expense_id).push(x); }
+      for (const e of expenses) e.payers = byP.get(e.id) || [];
       const settlements = await d.all(`SELECT s.*, p.kind account_kind, m.name member_name FROM settlements s JOIN payment_accounts p ON p.id=s.account_id JOIN members m ON m.id=s.member_id WHERE s.trip_id=? ORDER BY s.date, s.created_at`, [tripId]);
       const legacyFlags = await d.all('SELECT * FROM legacy_settled_flags WHERE trip_id=?', [tripId]);
       return { trip, members, accounts, advances, expenses, settlements, legacyFlags };
@@ -567,7 +596,7 @@ export class Store {
       const counts = await one(`SELECT (SELECT COUNT(*) FROM trips) trips, (SELECT COUNT(*) FROM members) members, (SELECT COUNT(*) FROM advances) advances,
         (SELECT COUNT(*) FROM expenses) expenses, (SELECT COUNT(*) FROM settlements) settlements, (SELECT COUNT(*) FROM expense_receipts) receipts`);
       const totals = await d.all(`SELECT t.base_currency_code currency, COALESCE((SELECT SUM(amount_minor) FROM advances a WHERE a.trip_id=t.id),0) advances,
-        COALESCE((SELECT SUM(converted_amount_minor) FROM expenses e WHERE e.trip_id=t.id),0) expenses FROM trips t`);
+        COALESCE((SELECT SUM(converted_amount_minor) FROM expenses e WHERE e.trip_id=t.id AND e.kind='expense'),0) expenses FROM trips t`);
       const byCur = {};
       for (const r of totals) { byCur[r.currency] ??= { advances: 0, expenses: 0 }; byCur[r.currency].advances += r.advances; byCur[r.currency].expenses += r.expenses; }
       return { counts, totals: byCur, schema_version: (await one('SELECT MAX(version) v FROM schema_migrations')).v };
@@ -577,7 +606,7 @@ export class Store {
   /** Logical export of every table (used by tests and as a JSON fallback). */
   async exportAll() {
     const tables = ['app_settings', 'categories', 'trips', 'members', 'payment_accounts', 'advances', 'expenses', 'expense_shares', 'settlements', 'fund_transactions',
-      'expense_receipts', 'exchange_rates', 'recurring_expenses', 'audit_logs', 'backup_history', 'legacy_imports', 'legacy_settled_flags'];
+      'expense_receipts', 'expense_payers', 'exchange_rates', 'recurring_expenses', 'audit_logs', 'backup_history', 'legacy_imports', 'legacy_settled_flags'];
     return this.read(async d => { const out = { format: 'tripsplitter-db-json', schema_version: SCHEMA_VERSION, exported_at: nowIso(), tables: {} }; for (const t of tables) out.tables[t] = await d.all(`SELECT * FROM ${t}`); return out; });
   }
 }

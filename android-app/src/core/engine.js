@@ -29,18 +29,31 @@ export function computeTrip(snap) {
     acct(a.account_id, 'in', a.amount_minor);
   }
 
+  let totalIncome = 0, fundIncome = 0, memberIncome = 0;
   for (const e of expenses) {
-    const amt = e.converted_amount_minor;
-    totalExpenses += amt;
-    byCategory.set(e.category_name || e.category_id, (byCategory.get(e.category_name || e.category_id) || 0) + amt);
-    byDate.set(e.date, (byDate.get(e.date) || 0) + amt);
+    const amt = e.converted_amount_minor, inc = e.kind === 'income', sg = inc ? -1 : 1;
+    // who paid (expense) or who received (income): several payers, the fund, or one member
+    const parts = e.payers?.length ? e.payers.map(p => ({ fund: p.payer_type === 'fund', id: p.member_id, amt: p.amount_minor }))
+      : [{ fund: e.paid_by_type === 'fund', id: e.paid_by_member_id, amt }];
+    if (parts.reduce((a, p) => a + p.amt, 0) !== amt) problems.push(`Payers of "${e.description || e.id}" do not add up to the amount`);
+    if (inc) totalIncome += amt;
+    else {
+      totalExpenses += amt;
+      byCategory.set(e.category_name || e.category_id, (byCategory.get(e.category_name || e.category_id) || 0) + amt);
+      byDate.set(e.date, (byDate.get(e.date) || 0) + amt);
+    }
     if (e.original_currency_code !== snap.trip.base_currency_code) foreign.push(e);
-    if (e.paid_by_type === 'fund') { fundExpenses += amt; acct(e.account_id, 'out', amt); }
-    else { personalExpenses += amt; const m = M.get(e.paid_by_member_id); if (m) m.personal += amt; else problems.push(`Expense ${e.id} has an unknown payer`); }
+    for (const p of parts) {
+      if (p.fund) { if (inc) { fundIncome += p.amt; acct(e.account_id, 'in', p.amt); } else { fundExpenses += p.amt; acct(e.account_id, 'out', p.amt); } }
+      else {
+        const m = M.get(p.id); if (!m) { problems.push(`Entry ${e.id} has an unknown payer`); continue; }
+        if (inc) { memberIncome += p.amt; m.personal -= p.amt; m.held = (m.held || 0) + p.amt; } else { personalExpenses += p.amt; m.personal += p.amt; }
+      }
+    }
     let s = 0;
     for (const sh of e.shares || []) {
       s += sh.share_minor;
-      const m = M.get(sh.member_id); if (m) m.share += sh.share_minor; else problems.push(`Expense ${e.id} has a share for an unknown member`);
+      const m = M.get(sh.member_id); if (m) m.share += sg * sh.share_minor; else problems.push(`Entry ${e.id} has a share for an unknown member`);
     }
     if (s !== amt) problems.push(`Shares of "${e.description || e.id}" add up to ${s}, not ${amt}`);
   }
@@ -62,15 +75,15 @@ export function computeTrip(snap) {
   let sumAcct = 0;
   for (const a of A.values()) { a.balance = a.in - a.out; sumAcct += a.balance; }
 
-  const cash = totalAdvances + received - fundExpenses - refunded;
+  const cash = totalAdvances + received + fundIncome - fundExpenses - refunded;
   const totalShares = [...M.values()].reduce((x, m) => x + m.share, 0);
   if (sumBal !== cash) problems.push(`Member balances (${sumBal}) do not equal cash in hand (${cash})`);
   if (sumAcct !== cash) problems.push(`Account balances (${sumAcct}) do not equal cash in hand (${cash})`);
-  if (totalShares !== totalExpenses) problems.push(`Total shares (${totalShares}) do not equal total expenses (${totalExpenses})`);
+  if (totalShares !== totalExpenses - totalIncome) problems.push(`Total shares (${totalShares}) do not equal expenses minus income (${totalExpenses - totalIncome})`);
 
   return {
     members: [...M.values()], accounts: [...A.values()],
-    totals: { advances: totalAdvances, expenses: totalExpenses, fund_expenses: fundExpenses, personal_expenses: personalExpenses,
+    totals: { advances: totalAdvances, expenses: totalExpenses, income: totalIncome, net_spent: totalExpenses - totalIncome, fund_income: fundIncome, member_income: memberIncome, fund_expenses: fundExpenses, personal_expenses: personalExpenses,
       received, refunded, cash, outstanding, refundable, shares: totalShares, member_balance_sum: sumBal },
     byCategory: [...byCategory.entries()].sort((a, b) => b[1] - a[1]),
     byDate: [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0])),
@@ -83,9 +96,12 @@ export function memberStatement(snap, memberId) {
   const L = [];
   for (const a of snap.advances) if (a.member_id === memberId) L.push({ date: a.date, kind: 'advance', text: `Advance (${a.account_kind || ''})`.replace(' ()', ''), ref: a.reference, credit: a.amount_minor, debit: 0, total: a.amount_minor });
   for (const e of snap.expenses) {
-    const sh = (e.shares || []).find(s => s.member_id === memberId)?.share_minor || 0;
-    const paid = e.paid_by_type === 'member' && e.paid_by_member_id === memberId ? e.converted_amount_minor : 0;
-    if (sh || paid) L.push({ date: e.date, kind: 'expense', text: (e.description || e.category_name || 'Expense') + (paid ? ' · paid by you' : ''), ref: e.reference, credit: paid, debit: sh, total: e.converted_amount_minor, expense: e });
+    const inc = e.kind === 'income', sh = (e.shares || []).find(s => s.member_id === memberId)?.share_minor || 0;
+    const part = e.payers?.length ? (e.payers.find(p => p.member_id === memberId)?.amount_minor || 0) : (e.paid_by_type === 'member' && e.paid_by_member_id === memberId ? e.converted_amount_minor : 0);
+    if (!sh && !part) continue;
+    const label = (e.description || e.category_name || (inc ? 'Income' : 'Expense'));
+    if (inc) L.push({ date: e.date, kind: 'expense', text: 'Income: ' + label + (part ? ' · received by you' : ''), ref: e.reference, credit: sh, debit: part, total: e.converted_amount_minor, expense: e });
+    else L.push({ date: e.date, kind: 'expense', text: label + (part ? (part === e.converted_amount_minor ? ' · paid by you' : ' · you paid part') : ''), ref: e.reference, credit: part, debit: sh, total: e.converted_amount_minor, expense: e });
   }
   for (const s of snap.settlements) if (s.member_id === memberId) {
     const sg = signOf(s), toOrg = s.direction === 'member_to_organiser';

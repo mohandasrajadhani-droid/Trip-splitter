@@ -111,7 +111,8 @@ function summaryTab(snap, calc, code) {
     ${calc.reconciled ? '<p class="okbox" style="margin-bottom:0">Reconciled: member balances and Cash + UPI + Bank all equal cash in hand.</p>' : `<div class="warn"><b>Not reconciled.</b><br>${calc.problems.map(esc).join('<br>')}</div>`}</div>
     <div class="grid"><div><span class="lab">Advances</span><b>${money(T.advances, code)}</b></div><div><span class="lab">Total expenses</span><b>${money(T.expenses, code)}</b></div>
       <div><span class="lab">From fund</span><b>${money(T.fund_expenses, code)}</b></div><div><span class="lab">Paid personally</span><b>${money(T.personal_expenses, code)}</b></div>
-      <div><span class="lab">To collect</span><b class="neg">${money(T.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(T.refundable, code)}</b></div></div>
+      <div><span class="lab">To collect</span><b class="neg">${money(T.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(T.refundable, code)}</b></div>
+      ${T.income ? `<div><span class="lab">Income received</span><b class="pos">${money(T.income, code)}</b></div><div><span class="lab">Net spent</span><b>${money(T.net_spent, code)}</b></div>` : ''}</div>
     <h2>Fund by account</h2><div class="grid">${calc.accounts.map(a => `<div><span class="lab">${esc(a.name)}</span><b>${money(a.balance, code)}</b></div>`).join('')}</div>
     ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}
     <h2>Spending by category</h2>${calc.byCategory.length ? `<div class="bars">${calc.byCategory.map(([c, v]) => `<div><span>${esc(c)}</span><i style="width:${(v / mx * 100).toFixed(1)}%"></i><span class="num">${money(v, code, 'symbol')}</span></div>`).join('')}</div>` : '<p class="empty">No expenses yet.</p>'}`;
@@ -121,8 +122,8 @@ function expensesTab(snap, calc, code) {
   const f = S.filters, cats = [...new Set([...(S.cats || []).map(c => c.name), ...snap.expenses.map(e => e.category_name)])];
   let L = snap.expenses.slice().reverse();
   if (f.cat) L = L.filter(e => e.category_name === f.cat);
-  if (f.payer) L = L.filter(e => (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
-  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.cat || f.payer;
+  if (f.payer) L = L.filter(e => e.payers?.length ? e.payers.some(p => (f.payer === 'fund' ? p.payer_type === 'fund' : p.member_id === f.payer)) : (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
+  const total = L.reduce((a, e) => a + (e.kind === 'income' ? -1 : 1) * e.converted_amount_minor, 0), on = f.cat || f.payer;
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
   return `<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
@@ -145,7 +146,7 @@ function membersTab(snap, calc, code) {
     <div class="acts"><button class="btn" data-act="mem-wa">From WhatsApp group</button><button class="btn" data-act="mem-vcf">Contacts file (.vcf)</button><button class="btn ghost" data-act="mem-paste">Paste names</button></div>
     <p class="hint">WhatsApp group: in WhatsApp open the group → ⋮ → More → Export chat → Without media, save the file, then choose it here.</p>
     <p class="mut">${snap.members.length} members</p>
-    <div class="list">${snap.members.map(m => `<div class="item" data-mem="${m.id}" role="button" tabindex="0"><b>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b><span class="mut num">${esc(m.phone)}</span>${m.notes ? `<small>${esc(m.notes)}</small>` : ''}</div>`).join('')}</div>`;
+    <div class="list">${snap.members.map(m => `<div class="item" data-mem="${m.id}" role="button" tabindex="0"><b>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}${(m.default_units || '1') !== '1' ? `<span class="chip blue">×${esc(m.default_units)}</span>` : ''}</b><span class="mut num">${esc(m.phone)}</span>${m.notes ? `<small>${esc(m.notes)}</small>` : ''}</div>`).join('')}</div>`;
 }
 
 function settleTab(snap, calc, code) {
@@ -164,8 +165,24 @@ function settleTab(snap, calc, code) {
       <small>${dmy(s.date)} · ${s.account_kind.toUpperCase()}${s.reference ? ' · ' + esc(s.reference) : ''}${s.note ? ' · ' + esc(s.note) : ''}${rev ? ' · <b>reversed</b>' : ''}${!s.reverses_id && !rev ? ` · <button class="btn ghost" style="min-height:40px;margin-top:6px" data-reverse="${s.id}">Reverse</button>` : ''}</small></div>`; }).join('') || '<p class="empty">No settlements recorded yet.</p>'}</div>`;
 }
 
+function statsHtml(snap, calc, code) {
+  if (!snap.expenses.some(e => e.kind !== 'income')) return '<p class="empty">Charts appear after the first expense.</p>';
+  const days = calc.byDate, dmax = Math.max(1, ...days.map(d => d[1])), cats = calc.byCategory, cmax = Math.max(1, ...cats.map(c => c[1]));
+  const ms = calc.members.filter(m => m.share > 0).sort((a, b) => b.share - a.share), smax = Math.max(1, ...ms.map(m => m.share));
+  const avg = days.length ? Math.round(calc.totals.expenses / days.length) : 0, top = days.reduce((a, d) => (d[1] > a[1] ? d : a), ['', 0]);
+  const PAL = ['#e0524a', '#0e8f7e', '#d9902f', '#5b6fd6', '#a04fb3', '#2f9e44', '#c2558a', '#7a8691'];
+  return `<div class="grid"><div><span class="lab">Total spent</span><b>${money(calc.totals.expenses, code, 'symbol', true)}</b></div><div><span class="lab">Per day (avg)</span><b>${money(avg, code, 'symbol', true)}</b></div>
+      <div><span class="lab">Costliest day</span><b>${dmy(top[0]).slice(0, 5)} · ${money(top[1], code, 'symbol', true)}</b></div><div><span class="lab">Per member (avg)</span><b>${money(Math.round(calc.totals.expenses / Math.max(1, snap.members.length)), code, 'symbol', true)}</b></div></div>
+    <h3 class="chh">Spending per day</h3>
+    <div class="vbars scroll" role="img" aria-label="Spending per day">${days.map(([d, v]) => `<div class="vb"><span class="vbv">${money(v, code, 'symbol', true)}</span><i style="height:${Math.max(2, v / dmax * 72).toFixed(1)}%"></i><span class="vbl">${dmy(d).slice(0, 5)}</span></div>`).join('')}</div>
+    <h3 class="chh">By category</h3>
+    <div class="hbars">${cats.map(([c, v], i) => `<div><span class="hbl">${esc(c)}</span><span class="hbt"><i style="width:${(v / cmax * 100).toFixed(1)}%;background:${PAL[i % PAL.length]}"></i></span><span class="num">${money(v, code, 'symbol', true)} <small class="mut">${(v * 100 / calc.totals.expenses).toFixed(0)}%</small></span></div>`).join('')}</div>
+    <h3 class="chh">Share per member</h3>
+    <div class="hbars">${ms.map(m => `<div data-mstate="${m.id}" data-trip="${snap.trip.id}" style="cursor:pointer"><span class="hbl">${esc(m.name)}</span><span class="hbt"><i style="width:${(m.share / smax * 100).toFixed(1)}%;background:hsl(${[...m.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 45% 45%)"></i></span><span class="num">${money(m.share, code, 'symbol', true)}</span></div>`).join('')}</div>`;
+}
+
 function reportsTab(snap, calc, code) {
-  return `<div class="acts"><button class="btn pri" data-act="pdf-all">PDF: all reports</button><button class="btn" data-act="csv-all">CSV: all reports</button></div>
+  return `<h2 style="margin-top:4px">Statistics</h2>${statsHtml(snap, calc, code)}<h2>Reports</h2><div class="acts"><button class="btn pri" data-act="pdf-all">PDF: all reports</button><button class="btn" data-act="csv-all">CSV: all reports</button></div>
     <div class="list">${reportCatalog().map(([k, l]) => `<div class="item" data-report="${k}" role="button" tabindex="0"><b>${l}</b><span class="mut">›</span></div>`).join('')}
     <div class="item" data-act="report-stmt" role="button" tabindex="0"><b>Individual member statement</b><span class="mut">›</span></div></div>
     <h2>Exchange rates</h2><div class="acts"><button class="btn" data-act="add-rate">Save a rate</button></div><div id="rates"></div>`;
@@ -226,18 +243,19 @@ function txList(snap, code, L) {
   const groups = new Map();
   for (const e of L) { const k = e.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
   return [...groups.entries()].map(([k, list]) => {
-    const [y, mo] = k.split('-'), tot = list.reduce((a, e) => a + e.converted_amount_minor, 0);
+    const [y, mo] = k.split('-'), tot = list.reduce((a, e) => a + (e.kind === 'income' ? -1 : 1) * e.converted_amount_minor, 0);
     return `<details class="txg" open><summary><span>${MONTHS[+mo - 1]} ${y}</span><span class="mut">${money(tot, code, 'symbol')}</span></summary>
       ${list.map(e => {
-        const payer = e.paid_by_type === 'fund' ? 'Common fund' : nm(e.paid_by_member_id);
+        const inc = e.kind === 'income', multi = e.payers?.length > 1;
+        const payer = multi ? e.payers.map(p => p.payer_type === 'fund' ? 'Fund' : nm(p.member_id)).join(', ').replace(/, ([^,]*)$/, ' & $1') : e.paid_by_type === 'fund' ? 'Common fund' : nm(e.paid_by_member_id);
         const shares = e.shares.map(x => nm(x.member_id)), sids = e.shares.map(x => x.member_id), more = Math.max(0, shares.length - 3);
         const fx = e.original_currency_code !== code ? `<span class="txfx">${money(e.original_amount_minor, e.original_currency_code, 'code')}</span>` : '';
         return `<div class="tx" data-exp="${e.id}" role="button" tabindex="0">
-          ${e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer, 'md', ph(e.paid_by_member_id))}
+          ${multi ? `<span class="av av-md av-more" aria-hidden="true">${e.payers.length}</span>` : e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer, 'md', ph(e.paid_by_member_id))}
           <div class="txm"><div class="txt">${esc(e.description || e.category_name)}${e.recurring_id ? ' <span aria-label="repeating expense">🔁</span>' : ''}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
             <div class="txd">${dmy(e.date)} · ${timeOf(e.created_at)}</div>
-            <div class="txp"><b>${esc(payer)}</b> paid for</div></div>
-          <div class="txr"><div class="txa">${money(e.converted_amount_minor, code, 'symbol', true)}</div>${fx}
+            <div class="txp">${inc ? `<span class="chip green" style="margin:0 6px 0 0">income</span><b>${esc(payer)}</b> received for` : `<b>${esc(payer)}</b> paid for`}</div></div>
+          <div class="txr"><div class="txa${inc ? ' pos' : ''}">${inc ? '+' : ''}${money(e.converted_amount_minor, code, 'symbol', true)}</div>${fx}
             <div class="avs" aria-label="Shared by ${esc(shares.join(', '))}">${sids.slice(0, 3).map(id => avatar(nm(id), 'sm', ph(id))).join('')}${more ? `<span class="av av-sm av-more">+${more}</span>` : ''}</div></div>
         </div>`; }).join('')}</details>`;
   }).join('');

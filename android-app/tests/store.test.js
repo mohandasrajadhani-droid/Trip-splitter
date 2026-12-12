@@ -13,7 +13,7 @@ const exp = (o) => ({ date: today, description: 'x', paid_by_type: 'fund', payme
 
 test('1-2 fresh database and trip creation', async () => {
   const s = await newStore();
-  assert.equal(await s.schemaVersion(), 3);
+  assert.equal(await s.schemaVersion(), 4);
   const tid = await s.createTrip({ name: 'Goa', currency: 'INR', start_date: '2026-12-20', end_date: '2026-12-23', destination: 'Goa', description: 'Year end' });
   const t = await s.getTrip(tid);
   assert.equal(t.base_currency_code, 'INR'); assert.equal(t.currency_symbol, '₹'); assert.equal(t.currency_decimal_places, 2); assert.equal(t.status, 'active');

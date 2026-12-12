@@ -110,6 +110,11 @@ export const TIPS = {
     short: 'Tap 🔊 above the bubbles (or “Who should pay?” on the Settle tab) and the phone reads out who pays next, who gets money back and the cash in hand. Works offline.',
     more: ['Choose English or Malayalam in Settings → Display → Spoken language.', 'Malayalam needs the Malayalam voice installed in the phone’s Text-to-speech settings; the app tells you if it is missing.', 'In a member’s statement, 🔊 reads just that person’s balance.']
   },
+  payersIncome: {
+    title: 'Several payers, income and default shares',
+    short: 'If two people paid one bill, choose Paid by → “Several people…” and type each amount. Money coming back (deposit returned, cashback) is entered as Income at the top of the expense screen; it is credited to the members who share it.',
+    more: ['Give a member a default share in Members (2 for a couple, 3 for a family, 0.5 for a child). New expenses then split “By units” automatically.', 'The Reports tab shows statistics: spending per day, by category and each member’s share.']
+  },
   currency: {
     title: 'Spend in another currency',
     short: 'Each trip has one main currency. For a bill in another currency, tap the currency button next to the amount, type the exchange rate and confirm it. The original amount and rate are kept; balances use the trip currency.',

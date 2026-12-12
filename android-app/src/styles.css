@@ -198,3 +198,15 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .mphoto .av{width:84px;height:84px;font-size:30px}
 .mphoto .btn{min-height:44px;font-size:15px;padding:0 12px}
 .bub.hp text{stroke:rgb(0 0 0/.45);stroke-width:3px;paint-order:stroke;stroke-linejoin:round}
+
+/* statistics charts */
+.chh{font-size:17px;margin:18px 0 8px}
+.vbars{display:flex;align-items:flex-end;gap:8px;height:220px;padding:6px 2px 4px}
+.vb{flex:1 0 46px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:46px}
+.vb i{display:block;width:70%;background:var(--neg);border-radius:4px 4px 0 0}
+.vbv{font-size:11px;font-weight:700;margin-bottom:3px;white-space:nowrap}
+.vbl{font-size:12px;color:var(--mut);margin-top:4px;white-space:nowrap}
+.hbars>div{display:grid;grid-template-columns:6.5em minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.hbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.hbt{display:block;height:16px;background:var(--pan);border-radius:8px;overflow:hidden}.hbt i{display:block;height:100%;border-radius:8px}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;align-items:center;min-height:56px;border-bottom:1px solid var(--line);font-size:18px}.prow input.n{min-height:48px;font-size:19px;padding:4px 8px;border:2px solid var(--line);border-radius:4px;width:100%;background:var(--bg)}

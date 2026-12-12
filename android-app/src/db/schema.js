@@ -175,6 +175,24 @@ ALTER TABLE expenses ADD COLUMN recurring_id TEXT REFERENCES recurring_expenses(
     version: 3,
     name: 'member photos',
     sql: `ALTER TABLE members ADD COLUMN photo_file TEXT NOT NULL DEFAULT '';`
+  },
+  {
+    version: 4,
+    name: 'several payers, income entries, default member weights',
+    sql: `
+CREATE TABLE expense_payers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+  payer_type TEXT NOT NULL CHECK (payer_type IN ('fund','member')),
+  member_id TEXT REFERENCES members(id),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+  CHECK ((payer_type = 'fund' AND member_id IS NULL) OR (payer_type = 'member' AND member_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX ux_payers ON expense_payers(expense_id, COALESCE(member_id, '#fund'));
+CREATE INDEX ix_payers_member ON expense_payers(member_id);
+ALTER TABLE expenses ADD COLUMN kind TEXT NOT NULL DEFAULT 'expense' CHECK (kind IN ('expense','income'));
+ALTER TABLE members ADD COLUMN default_units TEXT NOT NULL DEFAULT '1';
+`
   }
 ];
 
