@@ -150,6 +150,24 @@ tfoot td{font-weight:700;border-top:1.5px solid var(--ink)}
 .mbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.mbar .sp{flex:1}
 .err{color:var(--red);font-weight:600;min-height:1em;margin:8px 0 0}
 textarea{width:100%;min-height:140px;font:14px/1.4 ui-monospace,monospace;padding:8px;border:1.5px solid var(--line);background:var(--bg);color:inherit}
+
+/* Big expense entry: full screen, large text */
+.mod.big{align-items:stretch}
+.mod.big .sheet{width:100%;max-width:720px;max-height:none;height:100%;border-top-width:10px;padding:18px 16px calc(24px + env(safe-area-inset-bottom))}
+.mod.big .sheet h3{font-size:30px}
+.mod.big #mf label{font-size:18px;margin-bottom:16px}
+.mod.big #mf input,.mod.big #mf select{font-size:22px;min-height:58px;padding:10px 12px}
+.mod.big #mf input[name=amt]{font-size:40px;font-weight:800;min-height:76px;letter-spacing:.01em}
+.mod.big .two{grid-template-columns:1fr}
+.mod.big .seg span{padding:14px 4px;font-size:18px}
+.mod.big .srow{grid-template-columns:34px minmax(0,1fr) 86px 104px!important;font-size:20px;padding:4px 0!important;min-height:58px}
+.mod.big #mf>div[style*='font-size:14px']{font-size:18px!important}
+.mod.big .split.m-equal .srow{grid-template-columns:34px minmax(0,1fr) auto!important}
+.mod.big .srow input[type=checkbox]{width:28px;min-height:28px}
+.mod.big .srow input[type=number]{min-height:48px;font-size:20px}
+.mod.big #smsg{font-size:17px}
+.mod.big .mbar button{min-height:58px;font-size:20px;flex:1}
+.mod.big .mbar .sp{display:none}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;z-index:30;max-width:90vw}
 </style>
 <div class="mod" id="mod" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt"></h3><form id="mf" novalidate></form><p class="err" id="merr"></p></div></div>
@@ -348,7 +366,7 @@ const mod=$('#mod'),mf=$('#mf');let onSub=null,onDel=null;
 function open(title,html,fn,del,label){$('#mt').textContent=title;$('#merr').textContent='';onSub=fn;onDel=del||null;
   mf.innerHTML=html+`<div class="mbar">${del?'<button type="button" class="danger" data-act="del">Delete</button>':''}<span class="sp"></span><button type="button" class="ghost" data-act="close">Cancel</button><button class="pri">${label||'Save'}</button></div>`;
   mf.oninput=null;mod.hidden=false;setTimeout(()=>mf.querySelector('input:not([type=checkbox]):not([type=radio]),select')?.focus(),40)}
-function close(){mod.hidden=true;mf.innerHTML='';onSub=onDel=null}
+function close(){mod.hidden=true;mod.classList.remove('big');mf.innerHTML='';onSub=onDel=null}
 function ask(msg,fn){open('Please confirm',`<p>${esc(msg)}</p>`,()=>{fn()},null,'Yes, go ahead')}
 mf.addEventListener('submit',e=>{e.preventDefault();if(!onSub)return;const err=onSub(new FormData(mf));if(err){$('#merr').textContent=err;return}close();save();render()});
 mod.addEventListener('click',e=>{if(e.target===mod)close()});
@@ -429,7 +447,7 @@ function expForm(t,x){
     if(e.mode==='exact'){const d=r2(e.amt-e.inc.reduce((a,id)=>a+(e.exact[id]||0),0));if(d)return`Exact amounts must add up to ${fmt(e.amt)} (difference ${fmt(d)}).`}
     if(x)Object.assign(x,e);else t.exp.push({id:uid(),...e});
   },x?()=>ask(`Delete “${x.desc||x.cat}” (${fmt(x.amt)})?`,()=>{t.exp=t.exp.filter(y=>y!==x)}):null);
-  mf.oninput=updSplit;updSplit();
+  mod.classList.add('big');mf.oninput=updSplit;updSplit();
 }
 
 /* web app: offline + install */
