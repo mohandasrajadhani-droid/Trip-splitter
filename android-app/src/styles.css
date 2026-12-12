@@ -177,5 +177,3 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .stx .txt{white-space:normal}
 .blab{white-space:nowrap}
 .pos{color:var(--pos)}.bpanel .pos,.txg .pos{color:var(--pos)}
-
-.bad{border-color:var(--red)!important}

@@ -100,8 +100,9 @@ export async function expenseForm(tripId, expenseId) {
         <p style="font-size:20px;font-weight:800;margin:4px 0" id="fxres"></p>
         <label class="chk"><input type="checkbox" id="rok"${ex && ex.original_currency_code !== base.code ? ' checked' : ''}> <span id="rokl">I confirm this exchange rate</span></label>
       </div>
-      <label class="f">What was it for?<input id="desc" value="${esc(ex?.description || '')}" placeholder="e.g. Tea, Diesel, Hotel room"></label>
-      <label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label>
+      <div class="two"><label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label>
+        <label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option></select></label></div>
+      <label class="f">Description<input id="desc" value="${esc(ex?.description || '')}" placeholder="e.g. Breakfast at hotel"></label>
       <label class="f">Paid by<select id="payer"><option value="fund">Common fund</option>${members.map(m => `<option value="${m.id}"${ex?.paid_by_member_id === m.id ? ' selected' : ''}>${esc(m.name)} — own money</option>`).join('')}</select></label>
       <div class="f" style="margin-bottom:0">Payment mode</div><div id="pmw">${seg('pm', payModes, ex?.payment_mode || last.mode || 'cash')}</div>
       <details${ex?.reference || ex?.notes ? ' open' : ''}><summary style="min-height:44px;font-weight:600">Reference and notes</summary>
@@ -182,7 +183,13 @@ export async function expenseForm(tripId, expenseId) {
       g('all').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => { if (!c.closest('.srow').hidden) c.checked = true; }); update(); };
       g('none').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => (c.checked = false)); update(); };
       if (many) g('mq').addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.srow', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
-      g('desc').addEventListener('input', e => e.target.classList.remove('bad'));
+      g('cat').addEventListener('change', async e => {
+        if (e.target.value !== '__new') return;
+        const name = await askText('New category', 'Category name');
+        if (!name) { e.target.value = 'cat-other'; return; }
+        const id = await st().addCategory(name); cats.push({ id, name });
+        e.target.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(name)}</option>`); e.target.value = id;
+      });
       g('payer').addEventListener('change', () => { pmSeg(); update(); });
       el.addEventListener('input', update); el.addEventListener('change', update);
       if (ex) g('payer').value = ex.paid_by_type === 'fund' ? 'fund' : ex.paid_by_member_id;
@@ -190,7 +197,6 @@ export async function expenseForm(tripId, expenseId) {
       showCur(); update(); drawThumbs();
       hs.collect = () => {
         const { amt, mode } = read();
-        if (!g('desc').value.trim()) throw Object.assign(new Error('Enter what the expense was for.'), { field: g('desc') });
         if (!amt) throw new Error(`Enter the amount (${f.oc.digits} decimal places for ${f.oc.code}).`);
         const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value);
         const units = {}, exact = {};
@@ -199,7 +205,7 @@ export async function expenseForm(tripId, expenseId) {
           if (mode === 'exact') { const v = toMinor($(`.srow[data-id="${id}"] .x`, el).value || '0', base.digits); if (v === null) throw new Error('Check the exact amounts.'); exact[id] = v; }
         }
         const payer = g('payer').value;
-        return { id: ex?.id, date: g('date').value, category_id: ex?.category_id || 'cat-other', description: g('desc').value.trim(),
+        return { id: ex?.id, date: g('date').value, category_id: g('cat').value === '__new' ? 'cat-other' : g('cat').value, description: g('desc').value.trim(),
           paid_by_type: payer === 'fund' ? 'fund' : 'member', paid_by_member_id: payer === 'fund' ? null : payer, payment_mode: radio(el, 'pm') || 'cash',
           reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode, included: inc, units, exact,
           original_amount_minor: amt, original_currency_code: f.oc.code, exchange_rate: g('rate').value.trim(), exchange_rate_date: g('rdate').value,
@@ -221,7 +227,7 @@ export async function expenseForm(tripId, expenseId) {
         const id = await st().saveExpense(tripId, p);
         for (const r of pending) await st().addReceipt(id, r);
         saved = true;
-        await st().setSetting('last_expense_' + tripId, { currency: p.original_currency_code, mode: p.payment_mode });
+        await st().setSetting('last_expense_' + tripId, { currency: p.original_currency_code, cat: p.category_id, mode: p.payment_mode });
         h.close(); await S.refresh(); toast(ex ? 'Expense updated' : 'Expense saved');
       } }
     ]

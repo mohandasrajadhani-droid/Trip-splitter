@@ -31,7 +31,7 @@ export function sheet({ title, body, actions = [], onMount, onClose, wide }) {
     if (e.target.closest('[data-close]')) { h.close(); return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = actions[+b.dataset.a]; h.err('');
-    try { h.busy(true); await a.onClick(h); } catch (ex) { h.err(ex?.message || String(ex)); if (ex?.field) setTimeout(() => { ex.field.scrollIntoView({ block: 'center', behavior: 'smooth' }); ex.field.focus(); ex.field.classList.add('bad'); }, 30); } finally { if (!h.closed) h.busy(false); }
+    try { h.busy(true); await a.onClick(h); } catch (ex) { h.err(ex?.message || String(ex)); } finally { if (!h.closed) h.busy(false); }
   });
   overlays.push(h);
   onMount && onMount(el, h);
