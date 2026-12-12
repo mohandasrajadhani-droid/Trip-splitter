@@ -40,6 +40,7 @@ async function renderBar() {
     bar.innerHTML = `<button class="icon" data-act="home" aria-label="Back to all trips">←</button><h1>${esc(t.name)}<span class="sub">${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${STATUS[t.status][0]}</span></h1><button class="icon" data-act="edit-trip" aria-label="Edit trip">✎</button>`;
     tabs.hidden = false;
     tabs.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" aria-current="${S.tab === k}">${l}</button>`).join('');
+    tabs.querySelector('[aria-current=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   } else {
     bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">←</button><h1>Backup &amp; settings</h1>` : `<h1>Trip Splitter</h1><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
     tabs.hidden = true; tabs.innerHTML = '';
@@ -110,9 +111,9 @@ function expensesTab(snap, calc, code) {
   if (f.q) L = L.filter(e => (e.description + ' ' + e.reference + ' ' + e.notes).toLowerCase().includes(f.q.toLowerCase()));
   const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.cat || f.payer || f.q;
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
-  return `<div class="row"><select class="inp grow" id="f-cat" style="margin:0"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <select class="inp grow" id="f-payer" style="margin:0"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
-    <input class="inp" id="f-q" placeholder="Search description, reference, notes" value="${esc(f.q)}" style="margin:8px 0">
+  return `<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+    <input class="inp" id="f-q" type="search" placeholder="Search expenses" value="${esc(f.q)}" style="margin:8px 0">
     ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
     <p class="mut">${L.length} ${L.length === 1 ? 'entry' : 'entries'} · ${money(total, code)}</p>
     <div class="list">${L.map(e => `<div class="item" data-exp="${e.id}" role="button" tabindex="0"><b>${esc(e.description || e.category_name)}<span class="chip">${esc(e.category_name)}</span>${e.receipt_count ? '<span class="chip">📎 ' + e.receipt_count + '</span>' : ''}</b><span class="amt">${money(e.converted_amount_minor, code, 'symbol')}</span>
