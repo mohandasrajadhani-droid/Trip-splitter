@@ -1,9 +1,9 @@
 name: Android APK
 
+# Builds only when asked: push a tag named build-* (e.g. build-1.0.5) or use "Run workflow" on GitHub.
 on:
   push:
-    branches: [main]
-    paths: ['android-app/**', '.github/workflows/android.yml']
+    tags: ['build-*']
   workflow_dispatch:
 
 permissions:

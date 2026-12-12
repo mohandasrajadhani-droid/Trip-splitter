@@ -85,7 +85,7 @@ async function homeView() {
 // ------------------------------------------------------------------ trip screens
 async function tripView() {
   const { snap, calc } = await S.store.compute(S.tripId);
-  S.last = { snap, calc };
+  S.last = { snap, calc }; S.cats = await S.store.listCategories();
   const code = snap.trip.base_currency_code;
   switch (S.tab) {
     case 'summary': return summaryTab(snap, calc, code);
@@ -112,7 +112,7 @@ function summaryTab(snap, calc, code) {
 }
 
 function expensesTab(snap, calc, code) {
-  const f = S.filters, cats = [...new Set(snap.expenses.map(e => e.category_name))].sort();
+  const f = S.filters, cats = [...new Set([...(S.cats || []).map(c => c.name), ...snap.expenses.map(e => e.category_name)])];
   let L = snap.expenses.slice().reverse();
   if (f.cat) L = L.filter(e => e.category_name === f.cat);
   if (f.payer) L = L.filter(e => (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
