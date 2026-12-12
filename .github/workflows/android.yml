@@ -1,9 +1,9 @@
 name: Android APK
 
-# Builds only when asked: push a tag named build-* (e.g. build-1.0.5) or use "Run workflow" on GitHub.
+# Builds only when asked: push to the "build" branch (git push origin main:build) or use "Run workflow" on GitHub.
 on:
   push:
-    tags: ['build-*']
+    branches: [build]
   workflow_dispatch:
 
 permissions:
