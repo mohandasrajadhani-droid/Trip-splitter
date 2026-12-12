@@ -32,7 +32,8 @@ export const TIPS = {
       'Split: Equal shares it evenly; By units gives weights (0.5 for a child, 2 for a couple); Exact lets you type each person’s amount.',
       'Untick members who should not share an expense.',
       'Foreign currency: tap the currency button next to the amount, enter the rate and confirm it.',
-      'Use the filters to see one category or one payer.'
+      'Use the filters to see one category or one payer.',
+      'Repeating costs (driver bata, rent) can be added once and repeated automatically — see “Automate recurring expenses”.'
     ]
   },
   advances: {
@@ -84,6 +85,21 @@ export const TIPS = {
       'Take a backup before installing a new version of the app.'
     ]
   },
+  recurring: {
+    title: 'Automate recurring expenses',
+    short: 'If an expense repeats (driver bata every day, room rent per night, monthly rent), add it once and tick “Repeat this expense automatically” at the bottom of the expense screen. Copies are added on each date with the same amount, payer and split when you open the app.',
+    more: ['You can turn any saved expense into a repeating one by opening it and using the Repeat section.', 'See or stop repeating expenses from the Expenses tab → 🔁 Recurring expenses.', 'Stopping keeps the expenses already added. Completed or archived trips do not get new copies.']
+  },
+  currency: {
+    title: 'Spend in another currency',
+    short: 'Each trip has one main currency. For a bill in another currency, tap the currency button next to the amount, type the exchange rate and confirm it. The original amount and rate are kept; balances use the trip currency.',
+    more: ['Rates you use are saved and offered again next time.', 'The trip currency can only be changed before any money is entered.']
+  },
+  backupSafety: {
+    title: 'Keep your trips safe',
+    short: 'Everything is stored only on this phone. Choose a backup folder in Settings so the daily backup is saved somewhere that survives an uninstall or a phone change.',
+    more: ['Take a manual backup before installing a new version.', 'Restoring always makes a safety copy of the current data first.']
+  },
   expenseForm: {
     title: 'Adding an expense',
     short: '',
@@ -107,9 +123,11 @@ export function tipCard(key) {
     <div class="tipb"><button class="btn ghost" data-tipmore="${key}">More tips</button><button class="btn ghost" data-tipok="${key}">Got it</button></div></div></div>`;
 }
 
-/** Full help sheet. */
+/** Full help page: every topic as a heading that expands; the current screen's topic is open. */
 export function tipsSheet(key) {
-  const t = TIPS[key] || TIPS.home;
-  sheet({ title: 'Tips · ' + t.title, body: `${t.short ? `<p style="font-size:18px;margin-top:0">${esc(t.short)}</p>` : ''}<ul class="tipl">${t.more.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-    <p class="hint">Tap ? at the top of any screen for its tips. You can bring back hidden tips in Settings.</p>` });
+  const order = [key, ...Object.keys(TIPS).filter(k => k !== key)].filter(k => TIPS[k]);
+  sheet({ title: 'Tips', body: order.map(k => { const t = TIPS[k];
+    return `<details class="tipd"${k === key ? ' open' : ''}><summary>${esc(t.title)}</summary>
+      ${t.short ? `<p>${esc(t.short)}</p>` : ''}${t.more.length ? `<ul class="tipl">${t.more.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details>`; }).join('')
+    + '<p class="hint" style="margin-top:14px">Hidden tip cards can be shown again in Settings → Display.</p>' });
 }

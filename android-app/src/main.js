@@ -88,6 +88,7 @@ async function homeView() {
 async function tripView() {
   const { snap, calc } = await S.store.compute(S.tripId);
   S.last = { snap, calc }; S.cats = await S.store.listCategories();
+  S.recurCount = (await S.store.listRecurring(S.tripId)).length;
   const code = snap.trip.base_currency_code;
   switch (S.tab) {
     case 'summary': return summaryTab(snap, calc, code);
@@ -122,6 +123,7 @@ function expensesTab(snap, calc, code) {
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
   return `<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+    ${S.recurCount ? `<div class="acts" style="margin:8px 0 0"><button class="btn ghost" data-act="recurring">🔁 Recurring expenses (${S.recurCount})</button></div>` : ''}
     ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
     <p class="mut">${L.length} ${L.length === 1 ? 'entry' : 'entries'} · ${money(total, code)}</p>
     ${txList(snap, code, L)}`;
@@ -228,7 +230,7 @@ function txList(snap, code, L) {
         const fx = e.original_currency_code !== code ? `<span class="txfx">${money(e.original_amount_minor, e.original_currency_code, 'code')}</span>` : '';
         return `<div class="tx" data-exp="${e.id}" role="button" tabindex="0">
           ${e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer)}
-          <div class="txm"><div class="txt">${esc(e.description || e.category_name)}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
+          <div class="txm"><div class="txt">${esc(e.description || e.category_name)}${e.recurring_id ? ' <span aria-label="repeating expense">🔁</span>' : ''}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
             <div class="txd">${dmy(e.date)} · ${timeOf(e.created_at)}</div>
             <div class="txp"><b>${esc(payer)}</b> paid for</div></div>
           <div class="txr"><div class="txa">${money(e.converted_amount_minor, code, 'symbol', true)}</div>${fx}
@@ -265,6 +267,30 @@ async function memberSheet(tripId, memberId) {
     ]
   });
 }
+
+async function recurringSheet() {
+  const tripId = S.tripId, L = await S.store.listRecurring(tripId), code = S.last.snap.trip.base_currency_code;
+  const F = { daily: 'Every day', weekly: 'Every week', monthly: 'Every month' };
+  const h = sheet({ title: 'Recurring expenses', body: `<p class="hint" style="margin-top:0">These expenses are added automatically on their dates when you open the app. Stopping keeps the ones already added.</p>
+    <div class="list">${L.map(r => `<div class="card" style="margin:10px 0"><div class="row"><b class="grow" style="font-size:18px">${esc(r.template.description || 'Expense')}</b><b>${money(r.template.original_amount_minor, r.template.original_currency_code || code, 'symbol', true)}</b></div>
+      <div class="mut">${F[r.frequency]} · from ${dmy(r.anchor_date)}${r.end_date ? ' to ' + dmy(r.end_date) : ''} · ${r.expense_count} added</div>
+      <div>${r.active ? `Next: <b>${dmy(r.next_date)}</b>` : `<span class="neg">Stopped${r.stop_reason ? ' — ' + esc(r.stop_reason) : ''}</span>`}</div>
+      <div class="acts" style="margin-bottom:0">${r.active ? `<button class="btn" data-rstop="${r.id}">Stop</button>` : ''}<button class="btn ghost" data-rdel="${r.id}">Remove rule</button></div></div>`).join('') || '<p class="empty">No recurring expenses.</p>'}</div>`,
+    onMount(el) { el.addEventListener('click', async e => {
+      const s1 = e.target.closest('[data-rstop]'), d1 = e.target.closest('[data-rdel]');
+      try {
+        if (s1 && await confirmDlg('Stop this repeating expense? Expenses already added stay.', { ok: 'Stop', danger: true })) { await S.store.stopRecurring(s1.dataset.rstop); h.close(); await render(); recurringSheet(); }
+        if (d1 && await confirmDlg('Remove this rule? Expenses already added stay in the trip; only the repeating stops.', { ok: 'Remove', danger: true })) { await S.store.deleteRecurring(d1.dataset.rdel); h.close(); await render(); }
+      } catch (ex) { alertDlg(ex.message); }
+    }); } });
+}
+
+/** Add any recurring expenses that have become due (on start and when the app comes back to the front). */
+async function catchUpRecurring() {
+  try { const added = await S.store.generateDue(todayLocal()); if (added.length) { toast(`🔁 ${added.length} recurring expense${added.length > 1 ? 's' : ''} added`, 3500); await render(); } }
+  catch (e) { console.warn(e); }
+}
+const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 // ------------------------------------------------------------------ settings
 async function settingsView() {
@@ -305,6 +331,7 @@ const acts = {
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
   'add-rate': () => rateForm(S.tripId),
   help: () => tipsSheet(screenKey()),
+  recurring: () => recurringSheet(),
   'tips-reset': async () => { S.prefs = { ...S.prefs, tipsSeen: [], tipsOff: false }; await S.store.setSetting('prefs', S.prefs); await render(); toast('Tips will show again'); }
 };
 
@@ -360,6 +387,8 @@ async function boot() {
     await render();
     if (isNative) { await backupSettings(); await syncBackupLog().catch(() => {}); }
     await checkLegacyStorage().catch(e => console.warn(e));
+    await catchUpRecurring();
+    App.addListener?.('resume', () => catchUpRecurring());
   } catch (e) {
     console.error(e);
     main().innerHTML = `<div class="warn"><b>The database could not be opened.</b><br>${esc(e.message || e)}</div>

@@ -77,6 +77,7 @@ export async function expenseForm(tripId, expenseId) {
   const ex = expenseId ? snap.expenses.find(e => e.id === expenseId) : null;
   const receipts = expenseId ? await st().listReceipts(expenseId) : [];
   const pending = []; let saved = false;
+  const series = ex?.recurring_id ? await st().getRecurring(ex.recurring_id) : null;
   const last = await st().getSetting('last_expense_' + tripId, {});
   const f = {
     oc: getCurrency(ex?.original_currency_code || last.currency || base.code) || base,
@@ -114,6 +115,7 @@ export async function expenseForm(tripId, expenseId) {
       <div id="rows">${members.map(m => `<label class="srow" data-id="${m.id}" data-n="${esc(m.name.toLowerCase())}"><input type="checkbox" value="${m.id}"${f.inc.has(m.id) ? ' checked' : ''}><span>${esc(m.name)}</span>
         <span class="mu"><input class="n u" inputmode="decimal" value="${esc(unitsOf[m.id] ?? '1')}" aria-label="Units for ${esc(m.name)}"><input class="n x" inputmode="decimal" value="${esc(exactOf[m.id] ?? '')}" placeholder="0" aria-label="Amount for ${esc(m.name)}"></span><output></output></label>`).join('')}</div>
       <p id="smsg" style="font-weight:700;margin:10px 0"></p>
+      <h2>Repeat</h2><div id="rep"></div>
       <h2>Receipts</h2><div class="thumbs" id="thumbs"></div>
       <div class="row"><button type="button" class="btn grow" id="cam">Take photo</button><button type="button" class="btn grow" id="gal">Choose photo</button></div>`,
     onMount(el, hs) {
@@ -178,6 +180,18 @@ export async function expenseForm(tripId, expenseId) {
       };
       const addReceipt = async cam => { try { const r = await captureReceipt(cam); if (r) { pending.push(r); drawThumbs(); } } catch (e) { hs.err('Could not get the photo: ' + (e.message || e)); } };
       g('tipsb').onclick = () => tipsSheet('expenseForm');
+      const FREQ = { daily: 'day', weekly: 'week', monthly: 'month' };
+      if (series) {
+        g('rep').innerHTML = `<div class="card" style="margin:0">🔁 Repeats every ${FREQ[series.frequency]}${series.end_date ? ' until ' + dmy(series.end_date) : ''}. ${series.active ? 'Next: ' + dmy(series.next_date) : 'Stopped' + (series.stop_reason ? ' (' + esc(series.stop_reason) + ')' : '')}.
+          ${series.active ? '<div class="acts" style="margin-bottom:0"><button type="button" class="btn danger" id="repstop">Stop repeating</button></div>' : ''}<p class="hint" style="margin:8px 0 0">Changes here apply to this one expense only.</p></div>`;
+        const b = g('repstop'); if (b) b.onclick = async () => { if (!(await confirmDlg('Stop adding this expense automatically? Expenses already added stay.', { ok: 'Stop repeating', danger: true }))) return; await st().stopRecurring(series.id); hs.close(); await S.refresh(); toast('Repeating stopped'); };
+      } else {
+        g('rep').innerHTML = `<label class="chk"><input type="checkbox" id="repon"> Repeat this expense automatically</label>
+          <div id="repopts" hidden><div class="two"><label class="f">Every<select id="repf"><option value="daily">Day</option><option value="weekly">Week</option><option value="monthly">Month</option></select></label>
+          <label class="f">Until<input type="date" id="repend" value="${esc(trip.end_date || '')}"></label></div>
+          <p class="hint">For example driver bata or room rent per night. Copies are added on each date with the same amount, payer and split. Leave “Until” empty to keep repeating.</p></div>`;
+        g('repon').onchange = e => { g('repopts').hidden = !e.target.checked; };
+      }
       g('cam').onclick = () => addReceipt(true); g('gal').onclick = () => addReceipt(false);
       g('ocb').onclick = async () => { const c = await pickCurrency(f.oc.code, 'Expense currency'); if (c) { f.oc = getCurrency(c); const lr = rates.find(r => r.from_code === c); if (lr && !g('rate').value) { g('rate').value = lr.rate; g('rdate').value = lr.rate_date; f.source = 'saved'; } g('rok').checked = false; showCur(); update(); } };
       g('fxsaved').onclick = e => { const b = e.target.closest('[data-rate]'); if (!b) return; g('rate').value = b.dataset.rate; g('rdate').value = b.dataset.rd; f.source = 'saved'; g('rok').checked = false; update(); };
@@ -211,7 +225,8 @@ export async function expenseForm(tripId, expenseId) {
           paid_by_type: payer === 'fund' ? 'fund' : 'member', paid_by_member_id: payer === 'fund' ? null : payer, payment_mode: radio(el, 'pm') || 'cash',
           reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode, included: inc, units, exact,
           original_amount_minor: amt, original_currency_code: f.oc.code, exchange_rate: g('rate').value.trim(), exchange_rate_date: g('rdate').value,
-          exchange_rate_source: f.source, rate_approved: g('rok').checked };
+          exchange_rate_source: f.source, rate_approved: g('rok').checked,
+          _repeat: g('repon')?.checked ? { frequency: g('repf').value, end_date: g('repend').value || null } : null };
       };
     },
     onClose: () => { if (!saved && pending.length) deleteReceiptFiles(pending.map(p => p.file_name)); },
@@ -226,9 +241,16 @@ export async function expenseForm(tripId, expenseId) {
           const dup = await st().findDuplicateExpense(tripId, p);
           if (dup.length && !(await confirmDlg(`An expense with the same date, amount and description already exists (${dmy(dup[0].date)}, ${money(dup[0].converted_amount_minor, base.code)}). Save this one as well?`, { ok: 'Save anyway' }))) return;
         }
+        const rep = p._repeat; delete p._repeat;
+        if (rep && rep.end_date && rep.end_date < p.date) throw new Error('“Until” is before the expense date.');
         const id = await st().saveExpense(tripId, p);
         for (const r of pending) await st().addReceipt(id, r);
         saved = true;
+        if (rep) {
+          await st().createRecurring(tripId, { template: p, frequency: rep.frequency, start_date: p.date, end_date: rep.end_date, first_expense_id: id });
+          const added = await st().generateDue(todayIso());
+          if (added.length) setTimeout(() => toast(`${added.length} earlier repeat${added.length > 1 ? 's' : ''} added up to today`), 900);
+        }
         await st().setSetting('last_expense_' + tripId, { currency: p.original_currency_code, cat: p.category_id, mode: p.payment_mode });
         h.close(); await S.refresh(); toast(ex ? 'Expense updated' : 'Expense saved');
       } }

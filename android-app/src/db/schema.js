@@ -153,6 +153,23 @@ CREATE TABLE legacy_settled_flags (
   balance_minor INTEGER NOT NULL, PRIMARY KEY (trip_id, member_id)
 );
 `
+  },
+  {
+    version: 2,
+    name: 'recurring expenses',
+    sql: `
+CREATE TABLE recurring_expenses (
+  id TEXT PRIMARY KEY, trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  template_json TEXT NOT NULL,
+  frequency TEXT NOT NULL CHECK (frequency IN ('daily','weekly','monthly')),
+  interval_n INTEGER NOT NULL DEFAULT 1 CHECK (interval_n BETWEEN 1 AND 365),
+  anchor_date TEXT NOT NULL, next_date TEXT NOT NULL, end_date TEXT,
+  active INTEGER NOT NULL DEFAULT 1, generated_count INTEGER NOT NULL DEFAULT 0, stop_reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX ix_recurring_trip ON recurring_expenses(trip_id, active, next_date);
+ALTER TABLE expenses ADD COLUMN recurring_id TEXT REFERENCES recurring_expenses(id) ON DELETE SET NULL;
+`
   }
 ];
 

@@ -341,6 +341,7 @@ export class Store {
           original_amount_minor, original_currency_code, exchange_rate, converted_amount_minor, exchange_rate_date, exchange_rate_source, updated_at, id, trip_id, created_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [...vals, id, tripId, now]);
       }
+      if (e.recurring_id !== undefined) await d.run('UPDATE expenses SET recurring_id=? WHERE id=?', [e.recurring_id || null, id]);
       for (const s of p.shares) await d.run('INSERT INTO expense_shares (expense_id, member_id, units, exact_minor, share_minor) VALUES (?,?,?,?,?)', [id, s.member_id, s.units, s.exact_minor, s.share_minor]);
       await this._fund(d, tripId, 'expense', id, acc, e.date, 'out', acc ? p.converted : 0);
       if (p.source === 'manual' && !e.legacy_shares) {
@@ -367,6 +368,86 @@ export class Store {
   findDuplicateExpense(tripId, e) {
     return this.read(d => d.all(`SELECT * FROM expenses WHERE trip_id=? AND date=? AND original_amount_minor=? AND original_currency_code=? AND lower(description)=lower(?) AND id<>?`,
       [tripId, e.date, e.original_amount_minor, e.original_currency_code, e.description || '', e.id || '']));
+  }
+
+  // ---------- recurring expenses ----------
+  /** Add n periods to an ISO date. Monthly keeps the anchor day, clamped to the month's length (31 Jan -> 28 Feb). */
+  static addPeriod(iso, frequency, n, anchorDay) {
+    const [y, m, d] = iso.split('-').map(Number);
+    if (frequency === 'monthly') {
+      const t = new Date(Date.UTC(y, m - 1 + n, 1)), last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+      t.setUTCDate(Math.min(anchorDay || d, last)); return t.toISOString().slice(0, 10);
+    }
+    const t = new Date(Date.UTC(y, m - 1, d + n * (frequency === 'weekly' ? 7 : 1))); return t.toISOString().slice(0, 10);
+  }
+  static templateOf(e) {
+    const { id, date, legacy_shares, recurring_id, ...t } = e;
+    if (t.original_currency_code && t.exchange_rate && t.rate_approved) t.exchange_rate_source = 'saved';
+    return t;
+  }
+  /** Make an expense repeat. The first occurrence is the expense itself (firstExpenseId, dated startDate). */
+  async createRecurring(tripId, { template, frequency, interval_n = 1, start_date, end_date = null, first_expense_id = null }) {
+    if (!['daily', 'weekly', 'monthly'].includes(frequency)) fail('Choose how often it repeats.');
+    if (!isDate(start_date)) fail('Enter a valid start date.');
+    if (end_date && (!isDate(end_date) || end_date < start_date)) fail('The repeat end date is before the start date.');
+    const trip = await this.getTrip(tripId); if (!trip) fail('Trip not found.', 'notfound');
+    this.prepareExpense(trip, await this.listMembers(tripId), { ...template, date: start_date }); // validates the template
+    const anchor = +start_date.slice(8, 10), next = Store.addPeriod(start_date, frequency, interval_n, anchor);
+    return this.tx(async d => {
+      const id = uid(), now = nowIso();
+      await d.run(`INSERT INTO recurring_expenses (id, trip_id, template_json, frequency, interval_n, anchor_date, next_date, end_date, active, generated_count, created_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,1,0,?,?)`, [id, tripId, JSON.stringify(Store.templateOf(template)), frequency, interval_n, start_date, next, end_date, now, now]);
+      if (first_expense_id) await d.run('UPDATE expenses SET recurring_id=? WHERE id=? AND trip_id=?', [id, first_expense_id, tripId]);
+      await this._audit(d, tripId, 'recurring', id, 'create', null, { frequency, start_date, end_date });
+      return id;
+    });
+  }
+  async listRecurring(tripId) {
+    const rows = await this.read(d => d.all(`SELECT r.*, (SELECT COUNT(*) FROM expenses e WHERE e.recurring_id=r.id) expense_count FROM recurring_expenses r WHERE r.trip_id=? ORDER BY r.active DESC, r.next_date`, [tripId]));
+    return rows.map(r => ({ ...r, template: JSON.parse(r.template_json) }));
+  }
+  async getRecurring(id) { const r = await this.read(async d => (await d.all('SELECT * FROM recurring_expenses WHERE id=?', [id]))[0]); return r ? { ...r, template: JSON.parse(r.template_json) } : null; }
+  async stopRecurring(id, reason = 'Stopped by you') {
+    return this.tx(async d => { const r = (await d.all('SELECT * FROM recurring_expenses WHERE id=?', [id]))[0]; if (!r) return;
+      await d.run('UPDATE recurring_expenses SET active=0, stop_reason=?, updated_at=? WHERE id=?', [reason, nowIso(), id]);
+      await this._audit(d, r.trip_id, 'recurring', id, 'stop', null, { reason }); });
+  }
+  async deleteRecurring(id) {
+    return this.tx(async d => { const r = (await d.all('SELECT * FROM recurring_expenses WHERE id=?', [id]))[0]; if (!r) return;
+      await d.run('UPDATE expenses SET recurring_id=NULL WHERE recurring_id=?', [id]);
+      await d.run('DELETE FROM recurring_expenses WHERE id=?', [id]);
+      await this._audit(d, r.trip_id, 'recurring', id, 'delete', r, null); });
+  }
+  /** Create every occurrence that is due up to `today`. Already created ones are never repeated. Returns what was added. */
+  async generateDue(today, limit = 400) {
+    const due = await this.read(d => d.all(`SELECT r.*, t.status trip_status FROM recurring_expenses r JOIN trips t ON t.id=r.trip_id WHERE r.active=1 AND r.next_date <= ?`, [today]));
+    const out = [];
+    for (const r of due) {
+      if (r.trip_status !== 'active') continue;
+      const tpl = JSON.parse(r.template_json), anchor = +r.anchor_date.slice(8, 10);
+      let next = r.next_date, n = 0, stop = '';
+      const k0 = Math.round(r.generated_count);
+      while (next <= today && out.length < limit) {
+        if (r.end_date && next > r.end_date) { stop = 'Ended'; break; }
+        const dup = await this.read(d => d.all('SELECT id FROM expenses WHERE recurring_id=? AND date=?', [r.id, next]));
+        if (!dup.length) {
+          try { await this.saveExpense(r.trip_id, { ...tpl, date: next, recurring_id: r.id }); out.push({ trip_id: r.trip_id, date: next, description: tpl.description }); n++; }
+          catch (e) { stop = 'Could not add: ' + e.message; break; }
+        }
+        // step from the anchor so monthly dates stay on the same day
+        const steps = Math.round(this._stepsBetween(r, next)) + 1;
+        next = Store.addPeriod(r.anchor_date, r.frequency, steps * r.interval_n, anchor);
+      }
+      if (!stop && r.end_date && next > r.end_date) stop = 'Ended';
+      await this.tx(d => d.run('UPDATE recurring_expenses SET next_date=?, generated_count=?, active=?, stop_reason=?, updated_at=? WHERE id=?',
+        [next, k0 + n, stop ? 0 : 1, stop, nowIso(), r.id]));
+    }
+    return out;
+  }
+  _stepsBetween(r, date) {
+    const a = Date.parse(r.anchor_date + 'T00:00:00Z'), b = Date.parse(date + 'T00:00:00Z');
+    if (r.frequency === 'monthly') { const [ay, am] = r.anchor_date.split('-').map(Number), [by, bm] = date.split('-').map(Number); return ((by - ay) * 12 + (bm - am)) / r.interval_n; }
+    return (b - a) / 86400000 / (r.frequency === 'weekly' ? 7 : 1) / r.interval_n;
   }
 
   // ---------- receipts ----------
@@ -483,7 +564,7 @@ export class Store {
   /** Logical export of every table (used by tests and as a JSON fallback). */
   async exportAll() {
     const tables = ['app_settings', 'categories', 'trips', 'members', 'payment_accounts', 'advances', 'expenses', 'expense_shares', 'settlements', 'fund_transactions',
-      'expense_receipts', 'exchange_rates', 'audit_logs', 'backup_history', 'legacy_imports', 'legacy_settled_flags'];
+      'expense_receipts', 'exchange_rates', 'recurring_expenses', 'audit_logs', 'backup_history', 'legacy_imports', 'legacy_settled_flags'];
     return this.read(async d => { const out = { format: 'tripsplitter-db-json', schema_version: SCHEMA_VERSION, exported_at: nowIso(), tables: {} }; for (const t of tables) out.tables[t] = await d.all(`SELECT * FROM ${t}`); return out; });
   }
 }

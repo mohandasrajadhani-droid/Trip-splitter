@@ -183,3 +183,10 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .tipi{font-size:20px;line-height:1.2;flex:none;width:24px}
 .tipb{display:flex;gap:8px;margin-top:8px}.tipb .btn{min-height:40px;font-size:15px;padding:0 12px}
 .tipl{padding-left:22px;font-size:17px}.tipl li{margin:0 0 10px}
+
+.tipd{border-bottom:1px solid var(--line)}
+.tipd summary{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:60px;font-size:20px;font-weight:600;list-style:none;cursor:pointer;padding:6px 0}
+.tipd summary::-webkit-details-marker{display:none}
+.tipd summary::after{content:'⌄';font-size:24px;transition:transform .2s;color:var(--mut)}
+.tipd[open] summary::after{transform:rotate(180deg)}
+.tipd p{font-size:17px;line-height:1.5;color:var(--mut);margin:0 0 12px}
