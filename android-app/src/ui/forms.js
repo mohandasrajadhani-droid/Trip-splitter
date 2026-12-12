@@ -5,6 +5,7 @@ import { toMinor, minorToDecimal, parseRate, convertMinor, allocate, parseUnits 
 import { getCurrency, searchCurrencies, curOf } from '../core/currency.js';
 import { captureReceipt, receiptSrc, deleteReceiptFiles, shareReceipt, pickContact, canPickContact, pickFile } from '../platform/platform.js';
 import { parseVcf, chatTextFromBytes, peopleFromText } from '../core/importers.js';
+import { tipsSheet } from './tips.js';
 
 const st = () => S.store;
 const curLabel = c => `${c.code} · ${c.name} (${c.symbol}, ${c.digits} decimals)`;
@@ -90,7 +91,7 @@ export async function expenseForm(tripId, expenseId) {
 
   const h = sheet({
     title: ex ? 'Edit expense' : 'Add expense',
-    body: `<label class="f" for="amt">Amount</label>
+    body: `<div class="row" style="justify-content:space-between"><label class="f" for="amt" style="margin:0">Amount</label><button type="button" class="btn ghost" id="tipsb" style="min-height:40px">💡 Tips</button></div>
       <div class="amount-box"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${ex ? esc(minorToDecimal(ex.original_amount_minor, f.oc.digits)) : ''}" ${ex ? '' : 'autofocus'} aria-label="Amount"><button type="button" class="cur" id="ocb" aria-label="Expense currency"></button></div>
       <p class="hint" id="amth"></p>
       <div class="conv" id="fx" hidden>
@@ -176,6 +177,7 @@ export async function expenseForm(tripId, expenseId) {
         };
       };
       const addReceipt = async cam => { try { const r = await captureReceipt(cam); if (r) { pending.push(r); drawThumbs(); } } catch (e) { hs.err('Could not get the photo: ' + (e.message || e)); } };
+      g('tipsb').onclick = () => tipsSheet('expenseForm');
       g('cam').onclick = () => addReceipt(true); g('gal').onclick = () => addReceipt(false);
       g('ocb').onclick = async () => { const c = await pickCurrency(f.oc.code, 'Expense currency'); if (c) { f.oc = getCurrency(c); const lr = rates.find(r => r.from_code === c); if (lr && !g('rate').value) { g('rate').value = lr.rate; g('rdate').value = lr.rate_date; f.source = 'saved'; } g('rok').checked = false; showCur(); update(); } };
       g('fxsaved').onclick = e => { const b = e.target.closest('[data-rate]'); if (!b) return; g('rate').value = b.dataset.rate; g('rdate').value = b.dataset.rd; f.source = 'saved'; g('rok').checked = false; update(); };

@@ -9,6 +9,7 @@ import { buildReport, reportCatalog, toCSV, toPDF, shareTexts } from './core/rep
 import { tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
 import { bubblePanel, drawBubbles, rearrange, watchBubbleResize } from './ui/bubbles.js';
 import { memberStatement } from './core/engine.js';
+import { tipCard, tipsSheet, screenKey } from './ui/tips.js';
 import { renderBackupScreen, backupAction, saveAutoSettings, syncBackupLog, checkLegacyStorage, backupSettings } from './ui/backup.js';
 
 const main = () => $('#main');
@@ -27,9 +28,10 @@ S.refresh = render;
 async function render() {
   try {
     renderBar();
-    if (S.view === 'home') main().innerHTML = await homeView();
-    else if (S.view === 'trip') main().innerHTML = await tripView();
-    else if (S.view === 'settings') main().innerHTML = await settingsView();
+    const tip = tipCard(screenKey());
+    if (S.view === 'home') main().innerHTML = tip + await homeView();
+    else if (S.view === 'trip') main().innerHTML = tip + await tripView();
+    else if (S.view === 'settings') main().innerHTML = tip + await settingsView();
     renderFab();
     drawBubbles(); watchBubbleResize();
   } catch (e) { console.error(e); main().innerHTML = `<div class="warn"><b>Something went wrong.</b><br>${esc(e.message)}</div><div class="acts"><button class="btn" data-act="home">Go to home</button></div>`; }
@@ -40,12 +42,12 @@ async function renderBar() {
   if (S.view === 'trip') {
     const t = await S.store.getTrip(S.tripId);
     if (!t) { S.view = 'home'; return render(); }
-    bar.innerHTML = `<button class="icon" data-act="home" aria-label="Back to all trips">←</button><h1>${esc(t.name)}<span class="sub">${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${STATUS[t.status][0]}</span></h1><button class="icon" data-act="edit-trip" aria-label="Edit trip">✎</button>`;
+    bar.innerHTML = `<button class="icon" data-act="home" aria-label="Back to all trips">←</button><h1>${esc(t.name)}<span class="sub">${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${STATUS[t.status][0]}</span></h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="edit-trip" aria-label="Edit trip">✎</button>`;
     tabs.hidden = false;
     tabs.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" aria-current="${S.tab === k}">${l}</button>`).join('');
     tabs.querySelector('[aria-current=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   } else {
-    bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">←</button><h1>Backup &amp; settings</h1>` : `<h1>Trip Splitter</h1><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
+    bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">←</button><h1>Backup &amp; settings</h1><button class="icon" data-act="help" aria-label="Tips">?</button>` : `<h1>Trip Splitter</h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
     tabs.hidden = true; tabs.innerHTML = '';
   }
 }
@@ -270,6 +272,8 @@ async function settingsView() {
   return `${await renderBackupScreen()}
     <h2>Display</h2><div class="card">
       <label class="f">Money format<select id="pref-style">${[['symbol_code', '₹1,500.00 INR'], ['symbol', '₹1,500.00'], ['code', 'INR 1,500.00']].map(([k, l]) => `<option value="${k}"${S.prefs.style === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="chk"><input type="checkbox" id="pref-tips"${S.prefs.tipsOff ? '' : ' checked'}> Show tips on screens</label>
+      <div class="acts"><button class="btn ghost" data-act="tips-reset">Show all tips again</button></div>
       <label class="f">Number grouping<select id="pref-locale">${[['en-IN', '1,23,456.78 (Indian)'], ['en-US', '123,456.78 (International)'], ['de-DE', '123.456,78 (European)']].map(([k, l]) => `<option value="${k}"${S.prefs.locale === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <h2>About</h2><div class="card"><p style="margin-top:0">Trip Splitter ${esc(v.version)}${v.build ? ' (build ' + esc(v.build) + ')' : ''}<br>Database schema ${st.schema_version} · ${st.counts.trips} trips · ${st.counts.expenses} expenses · ${st.counts.receipts} receipts<br>
       Currencies: ${CURRENCIES.length} (${esc(CURRENCY_SOURCE)})</p>
@@ -299,15 +303,19 @@ const acts = {
   'report-stmt': async () => { const m = await pickMember('Statement for'); if (m) openReport('statement', { memberId: m }); },
   'pdf-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); toast('Making PDF…'); const all = reportCatalog().map(([k]) => buildReport(k, snap, calc)); await shareFile(`${fileBase(snap.trip)} - reports.pdf`, await toPDF(all, await fonts()), 'application/pdf'); },
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
-  'add-rate': () => rateForm(S.tripId)
+  'add-rate': () => rateForm(S.tripId),
+  help: () => tipsSheet(screenKey()),
+  'tips-reset': async () => { S.prefs = { ...S.prefs, tipsSeen: [], tipsOff: false }; await S.store.setSetting('prefs', S.prefs); await render(); toast('Tips will show again'); }
 };
 
 document.addEventListener('click', async e => {
   if (e.target.closest('.sheet,.dlg,.viewer')) return; // handled by overlays
-  const t = e.target.closest('[data-bview],[data-brearrange],[data-htrip],[data-mstate],[data-act],[data-open],[data-tab],[data-exp],[data-adv],[data-mem],[data-settle],[data-stmt],[data-remind],[data-reverse],[data-report]');
+  const t = e.target.closest('[data-tipok],[data-tipmore],[data-bview],[data-brearrange],[data-htrip],[data-mstate],[data-act],[data-open],[data-tab],[data-exp],[data-adv],[data-mem],[data-settle],[data-stmt],[data-remind],[data-reverse],[data-report]');
   if (!t) return;
   try {
     const d = t.dataset;
+    if (d.tipok) { S.prefs = { ...S.prefs, tipsSeen: [...new Set([...(S.prefs.tipsSeen || []), d.tipok])] }; await S.store.setSetting('prefs', S.prefs); await render(); return; }
+    if (d.tipmore) { tipsSheet(d.tipmore); return; }
     if (d.bview) { S.prefs = { ...S.prefs, balanceView: d.bview }; await S.store.setSetting('prefs', S.prefs); await render(); return; }
     if (d.brearrange) { rearrange(d.brearrange); drawBubbles(); return; }
     if (d.htrip) { S.homeTrip = d.htrip; await render(); return; }
@@ -333,7 +341,8 @@ document.addEventListener('change', async e => {
   const id = e.target.id;
   if (id === 'f-cat') { S.filters.cat = e.target.value; render(); } else if (id === 'f-payer') { S.filters.payer = e.target.value; render(); }
   else if (['bk-en', 'bk-hour', 'bk-keep'].includes(id)) await saveAutoSettings().catch(ex => alertDlg(ex.message));
-  else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
+  else if (id === 'pref-tips') { S.prefs = { ...S.prefs, tipsOff: !e.target.checked }; await S.store.setSetting('prefs', S.prefs); toast(e.target.checked ? 'Tips on' : 'Tips off'); }
+  else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { ...S.prefs, style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
 });
 
 // Android back button: close the top sheet, then go up a level, then leave the app.
