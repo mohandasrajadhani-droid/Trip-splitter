@@ -109,6 +109,18 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "code=$C" >> "$GITHUB_OUTPUT"
 
+      - name: Save build logs to the ci-logs branch
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p /tmp/ci
+          for f in test.log build.log; do [ -f "android-app/$f" ] && tail -n 600 "android-app/$f" > "/tmp/ci/$f"; done
+          echo "run=${{ github.run_number }} sha=${{ github.sha }} status=${{ job.status }} at=$(date -u +%FT%TZ)" > /tmp/ci/summary.txt
+          ls android-app/out >> /tmp/ci/summary.txt 2>/dev/null || true
+          cd /tmp/ci && git init -q && git checkout -q -b ci-logs && git add . \
+            && git -c user.name=ci-bot -c user.email=ci-bot@users.noreply.github.com commit -qm "logs run ${{ github.run_number }}" \
+            && git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-logs || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: TripSplitter-${{ steps.collect.outputs.version }}-build${{ github.run_number }}
