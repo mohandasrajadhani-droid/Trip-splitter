@@ -114,11 +114,9 @@ function expensesTab(snap, calc, code) {
   const f = S.filters;
   let L = snap.expenses.slice().reverse();
   if (f.payer) L = L.filter(e => (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
-  if (f.q) L = L.filter(e => (e.description + ' ' + e.reference + ' ' + e.notes).toLowerCase().includes(f.q.toLowerCase()));
-  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.payer || f.q;
+  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.payer;
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
   return `<div class="filters"><select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
-    <input class="inp" id="f-q" type="search" placeholder="Search expenses" value="${esc(f.q)}" style="margin:8px 0">
     ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
     <p class="mut">${L.length} ${L.length === 1 ? 'entry' : 'entries'} · ${money(total, code)}</p>
     ${txList(snap, code, L)}`;
@@ -334,7 +332,6 @@ document.addEventListener('change', async e => {
   else if (['bk-en', 'bk-hour', 'bk-keep'].includes(id)) await saveAutoSettings().catch(ex => alertDlg(ex.message));
   else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
 });
-let qTimer; document.addEventListener('input', e => { if (e.target.id === 'f-q') { clearTimeout(qTimer); qTimer = setTimeout(async () => { S.filters.q = e.target.value; const pos = e.target.selectionStart; await render(); const q = $('#f-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 350); } });
 
 // Android back button: close the top sheet, then go up a level, then leave the app.
 App.addListener?.('backButton', async () => {
