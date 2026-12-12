@@ -1,0 +1,11 @@
+{
+  "appId": "in.tripsplitter.app",
+  "appName": "Trip Splitter",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false, "captureInput": true, "webContentsDebuggingEnabled": false },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 1200, "launchAutoHide": true, "backgroundColor": "#111111", "showSpinner": false, "androidScaleType": "CENTER_CROP" },
+    "Keyboard": { "resize": "body", "resizeOnFullScreen": true },
+    "CapacitorSQLite": { "androidIsEncryption": false }
+  }
+}

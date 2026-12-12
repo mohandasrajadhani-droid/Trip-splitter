@@ -1,0 +1,129 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['android-app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: android-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install web dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run automated tests (finance engine, database, migration, currency, backup)
+        run: npm test 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
+
+      - name: Build web app and copy into Android project
+        run: npm run build && npx cap sync android
+
+      - name: Prepare production signing key (only if the secret is set)
+        id: key
+        env:
+          KS_B64: ${{ secrets.TS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "file=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Secret TS_KEYSTORE_BASE64 is not set, so the production APK is skipped. See android-app/docs/05-signing.md."
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APKs
+        working-directory: android-app/android
+        env:
+          TS_KEYSTORE_FILE: ${{ steps.key.outputs.file }}
+          TS_KEYSTORE_PASSWORD: ${{ secrets.TS_KEYSTORE_PASSWORD }}
+          TS_KEY_ALIAS: ${{ secrets.TS_KEY_ALIAS }}
+          TS_KEY_PASSWORD: ${{ secrets.TS_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          TASKS="assembleDebug assembleTesting"
+          if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then TASKS="$TASKS assembleRelease bundleRelease"; fi
+          set -o pipefail
+          ./gradlew $TASKS --no-daemon --stacktrace 2>&1 | tee ../build.log
+
+      - name: Report build errors as annotations
+        if: failure()
+        run: |
+          for f in test.log build.log; do
+            [ -f "$f" ] || continue
+            grep -E "error:|^e: |FAILURE|What went wrong|not ok|AssertionError|Error:|> " "$f" | grep -v "^> Task" | head -40 | while IFS= read -r line; do
+              echo "::error title=$f::${line//%/%25}"
+            done
+          done
+
+      - name: Verify APKs (signature, debuggable flag, version)
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          for apk in $(find android/app/build/outputs/apk -name "*.apk"); do
+            echo "== $apk"
+            "$BT/aapt" dump badging "$apk" | grep -E "package:|application-debuggable|uses-permission" || true
+            "$BT/apksigner" verify --print-certs "$apk" | head -3
+          done
+
+      - name: Collect APKs
+        id: collect
+        run: |
+          V=$(grep -oP 'versionName "\K[^"]+' android/app/build.gradle)
+          C=$(grep -oP 'versionCode \K[0-9]+' android/app/build.gradle)
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/*.apk     "out/TripSplitter-${V}-dev-debug.apk"
+          cp android/app/build/outputs/apk/testing/*.apk   "out/TripSplitter-${V}-test.apk"
+          if [ -d android/app/build/outputs/apk/release ]; then
+            cp android/app/build/outputs/apk/release/*.apk "out/TripSplitter-${V}-release-signed.apk"
+            cp android/app/build/outputs/bundle/release/*.aab "out/TripSplitter-${V}-release.aab" || true
+          fi
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          ls -l out
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "code=$C" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TripSplitter-${{ steps.collect.outputs.version }}-build${{ github.run_number }}
+          path: android-app/out/*
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ steps.collect.outputs.version }}-build${{ github.run_number }}
+          name: Trip Splitter ${{ steps.collect.outputs.version }} (build ${{ github.run_number }})
+          prerelease: true
+          body: |
+            Android APKs built from commit ${{ github.sha }}.
+            - **TripSplitter-…-dev-debug.apk**: development build (debuggable), app name "Trip Splitter Dev".
+            - **TripSplitter-…-test.apk**: release-like test build, app name "Trip Splitter Test".
+            - **TripSplitter-…-release-signed.apk**: production build signed with your key (only when signing secrets are set).
+            versionCode ${{ steps.collect.outputs.code }}. Install steps: android-app/docs/04-install-guide.md
+          files: android-app/out/*

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.jks
+*.keystore
+android/keystore.properties
+build.log
