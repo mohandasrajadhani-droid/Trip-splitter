@@ -129,7 +129,7 @@ export async function toPDF(reports, fonts) {
     const cur = pdfMoneyCur(r.cur), money = v => (v === '' || v === undefined || v === null ? '' : formatMoney(v, cur, { style: 'symbol' }));
     doc.setFont(font, 'bold'); doc.setFontSize(16); doc.text(r.title, 40, 48);
     doc.setFont(font, 'normal'); doc.setFontSize(10);
-    doc.text(`${r.trip.name}${r.trip.destination ? ' · ' + r.trip.destination : ''} · Currency ${r.cur.code}${r.trip.start_date ? ' · ' + dmy(r.trip.start_date) + (r.trip.end_date ? ' to ' + dmy(r.trip.end_date) : '') : ''}`, 40, 66);
+    doc.text(`${r.trip.name} · Currency ${r.cur.code}${r.trip.start_date ? ' · ' + dmy(r.trip.start_date) + (r.trip.end_date ? ' to ' + dmy(r.trip.end_date) : '') : ''}`, 40, 66);
     doc.text(`Generated ${dmy(r.generated.toISOString().slice(0, 10))} by Trip Splitter`, 40, 80);
     const body = r.rows.map(row => r.columns.map(c => (c.money ? money(row[c.key]) : String(row[c.key] ?? ''))));
     const foot = r.total ? [r.columns.map(c => (c.money ? money(r.total[c.key]) : String(r.total[c.key] ?? '')))] : undefined;

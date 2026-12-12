@@ -38,8 +38,7 @@ export async function tripForm(tripId) {
   if (t) { const { snap } = await st().compute(tripId); locked = snap.advances.length + snap.expenses.length + snap.settlements.length > 0; }
   const h = sheet({
     title: t ? 'Edit trip' : 'New trip',
-    body: `<label class="f">Trip name<input name="name" value="${esc(t?.name || '')}" placeholder="e.g. Dubai family trip" autofocus></label>
-      <label class="f">Destination<input name="destination" value="${esc(t?.destination || '')}"></label>
+    body: `<label class="f">Trip name<input name="name" value="${esc(t?.name || '')}" placeholder="e.g. Goa holiday, Dubai family trip" autofocus></label>
       <label class="f">Trip currency<button type="button" class="inp" id="curb" style="text-align:left"${locked ? ' disabled' : ''}></button></label>
       <p class="hint">${locked ? 'The currency is locked because this trip already has money entries. Foreign-currency expenses can still be added with an exchange rate.' : 'All balances and settlements of this trip use this currency.'}</p>
       <div class="two"><label class="f">Start date<input type="date" name="start" value="${esc(t?.start_date || todayIso())}"></label><label class="f">End date<input type="date" name="end" value="${esc(t?.end_date || '')}"></label></div>
@@ -57,9 +56,9 @@ export async function tripForm(tripId) {
       } }] : []),
       { label: 'Save', cls: 'pri', onClick: async h => {
         const v = n => $(`[name="${n}"]`, h.el)?.value;
-        if (t) await st().updateTrip(tripId, { name: v('name'), destination: v('destination'), description: v('description'), start_date: v('start'), end_date: v('end'), status: v('status'), currency: cur.code });
+        if (t) await st().updateTrip(tripId, { name: v('name'), description: v('description'), start_date: v('start'), end_date: v('end'), status: v('status'), currency: cur.code });
         else {
-          const id = await st().createTrip({ name: v('name'), destination: v('destination'), description: v('description'), start_date: v('start'), end_date: v('end'), currency: cur.code, organiser_name: v('org') });
+          const id = await st().createTrip({ name: v('name'), description: v('description'), start_date: v('start'), end_date: v('end'), currency: cur.code, organiser_name: v('org') });
           await st().setSetting('last_currency', cur.code); S.view = 'trip'; S.tripId = id; S.tab = 'members';
         }
         h.close(); await S.refresh(); toast(t ? 'Trip saved' : 'Trip created. Add the members next.');
