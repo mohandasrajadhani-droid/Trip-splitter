@@ -223,6 +223,21 @@ public class TripNativePlugin extends Plugin {
         io.execute(() -> call.resolve(js(BackupWorker.runOnce(getContext()))));
     }
 
+    // ------------------------------------------------------------ home-screen widget
+
+    /** Save the widget text (trip, who pays next, cash) and redraw any widgets on the home screen. */
+    @PluginMethod
+    public void updateWidget(PluginCall call) {
+        getContext().getSharedPreferences(TripWidget.PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("title", call.getString("title", "Trip Splitter"))
+                .putString("line1", call.getString("line1", ""))
+                .putString("line2", call.getString("line2", ""))
+                .putLong("line1Color", "neg".equals(call.getString("tone", "")) ? 0xFFFF7A72L : 0xFF4FD1B5L)
+                .apply();
+        try { TripWidget.refreshAll(getContext()); } catch (Exception ignore) { }
+        call.resolve();
+    }
+
     private JSObject settings() {
         BackupEngine e = eng();
         SharedPreferences p = e.prefs();

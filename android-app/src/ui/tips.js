@@ -90,6 +90,11 @@ export const TIPS = {
     short: 'If an expense repeats (driver bata every day, room rent per night, monthly rent), add it once and tick “Repeat this expense automatically” at the bottom of the expense screen. Copies are added on each date with the same amount, payer and split when you open the app.',
     more: ['You can turn any saved expense into a repeating one by opening it and using the Repeat section.', 'See or stop repeating expenses from the Expenses tab → 🔁 Recurring expenses.', 'Stopping keeps the expenses already added. Completed or archived trips do not get new copies.']
   },
+  widget: {
+    title: 'Add simple expenses quickly with the widget',
+    short: 'In a hurry? Long-press your home screen → Widgets → Trip Splitter. The widget shows who should pay next and has a big “+ Add expense” button: enter only the amount, what it was for and who paid; it is shared equally by everyone.',
+    more: ['You can also long-press the Trip Splitter app icon and choose “Add expense”.', 'The widget follows the trip you opened last.', 'Use “More options” on the quick screen for unequal splits, another currency or a receipt.']
+  },
   currency: {
     title: 'Spend in another currency',
     short: 'Each trip has one main currency. For a bill in another currency, tap the currency button next to the amount, type the exchange rate and confirm it. The original amount and rate are kept; balances use the trip currency.',

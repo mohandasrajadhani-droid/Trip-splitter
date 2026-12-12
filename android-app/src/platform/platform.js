@@ -111,3 +111,6 @@ export async function appVersion() {
   if (!isNative) return { version: 'web preview', build: '' };
   const i = await App.getInfo(); return { version: i.version, build: i.build, id: i.id };
 }
+
+/** Update the home-screen widget text (Android only). */
+export async function updateWidget(data) { if (!isNative) return; try { await TripNative.updateWidget(data); } catch { /* widget not available */ } }

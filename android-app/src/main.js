@@ -1,12 +1,12 @@
 // Trip Splitter — app shell, screens and navigation.
 import { S, money, dmy } from './ui/ctx.js';
 import { esc, $, $$, toast, confirmDlg, alertDlg, closeTop, overlays, sheet } from './ui/ui.js';
-import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative } from './platform/platform.js';
+import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget } from './platform/platform.js';
 import { Store } from './db/store.js';
 import { SCHEMA_VERSION } from './db/schema.js';
 import { CURRENCY_SOURCE, getCurrency, CURRENCIES, curOf } from './core/currency.js';
 import { buildReport, reportCatalog, toCSV, toPDF, shareTexts } from './core/reports.js';
-import { tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
+import { quickExpenseForm, tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
 import { bubblePanel, drawBubbles, rearrange, watchBubbleResize } from './ui/bubbles.js';
 import { memberStatement } from './core/engine.js';
 import { tipCard, tipsSheet, screenKey } from './ui/tips.js';
@@ -33,7 +33,7 @@ async function render() {
     else if (S.view === 'trip') main().innerHTML = tip + await tripView();
     else if (S.view === 'settings') main().innerHTML = tip + await settingsView();
     renderFab();
-    drawBubbles(); watchBubbleResize();
+    drawBubbles(); watchBubbleResize(); refreshWidget();
   } catch (e) { console.error(e); main().innerHTML = `<div class="warn"><b>Something went wrong.</b><br>${esc(e.message)}</div><div class="acts"><button class="btn" data-act="home">Go to home</button></div>`; }
 }
 
@@ -292,6 +292,40 @@ async function catchUpRecurring() {
 }
 const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+// ------------------------------------------------------------------ home-screen widget & quick add
+let widgetTimer;
+function refreshWidget() {
+  clearTimeout(widgetTimer);
+  widgetTimer = setTimeout(async () => {
+    try {
+      const trips = await S.store.listTrips();
+      const t = trips.find(x => x.id === (S.view === 'trip' ? S.tripId : S.homeTrip)) || trips.find(x => x.status === 'active') || trips[0];
+      if (!t) { await updateWidget({ title: 'Trip Splitter', line1: 'Tap to start a trip', line2: '', tone: 'pos' }); return; }
+      S.widgetTrip = t.id; await S.store.setSetting('widget_trip', t.id);
+      const { calc } = await S.store.compute(t.id), code = t.base_currency_code;
+      const owing = calc.members.filter(m => !m.is_organiser && m.balance < 0).sort((a, b) => a.balance - b.balance);
+      await updateWidget({ title: t.name, tone: owing.length ? 'neg' : 'pos',
+        line1: owing.length ? `${owing[0].name} should pay next · owes ${money(-owing[0].balance, code, 'symbol', true)}` : 'Everyone is settled ✓',
+        line2: `Cash ${money(calc.totals.cash, code, 'symbol', true)} · Spent ${money(calc.totals.expenses, code, 'symbol', true)}` });
+    } catch (e) { console.warn(e); }
+  }, 400);
+}
+
+/** Open the quick expense screen for the widget's trip (from the widget button or the app-icon shortcut). */
+async function openQuickAdd() {
+  closeTop();
+  const id = S.widgetTrip || (await S.store.getSetting('widget_trip', null));
+  const trips = await S.store.listTrips();
+  const t = trips.find(x => x.id === id && x.status === 'active') || trips.find(x => x.status === 'active');
+  if (!t) { await quickExpense(); return; }
+  S.view = 'trip'; S.tripId = t.id; S.tab = 'expenses'; await render();
+  await quickExpenseForm(t.id);
+}
+function handleLink(url) {
+  if (!url) return;
+  if (url.includes('quick-expense')) openQuickAdd();
+}
+
 // ------------------------------------------------------------------ settings
 async function settingsView() {
   const v = await appVersion(), st = await S.store.stats();
@@ -389,6 +423,9 @@ async function boot() {
     await checkLegacyStorage().catch(e => console.warn(e));
     await catchUpRecurring();
     App.addListener?.('resume', () => catchUpRecurring());
+    App.addListener?.('appUrlOpen', e => handleLink(e?.url));
+    try { const l = await App.getLaunchUrl?.(); handleLink(l?.url); } catch { /* none */ }
+    if (!isNative && location.hash === '#quick') handleLink('quick-expense'); // browser preview of the widget button
   } catch (e) {
     console.error(e);
     main().innerHTML = `<div class="warn"><b>The database could not be opened.</b><br>${esc(e.message || e)}</div>

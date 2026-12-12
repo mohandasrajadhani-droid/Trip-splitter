@@ -432,3 +432,31 @@ export async function rateForm(tripId) {
     actions: [{ label: 'Save rate', cls: 'pri', onClick: async h => { if (!c) throw new Error('Choose the foreign currency.'); await st().saveRate(tripId, { from_code: c, rate: $('#rate', h.el).value, rate_date: $('#rd', h.el).value, note: $('#note', h.el).value }); h.close(); await S.refresh(); toast('Rate saved'); } }]
   });
 }
+
+// ------------------------------------------------------------------ quick expense (widget / shortcut)
+/** Minimal entry: amount, what for, who paid; split equally among all members. */
+export async function quickExpenseForm(tripId) {
+  const { snap } = await st().compute(tripId);
+  const trip = snap.trip, base = getCurrency(trip.base_currency_code), members = snap.members;
+  const last = await st().getSetting('last_expense_' + tripId, {});
+  const h = sheet({
+    title: 'Quick expense · ' + trip.name,
+    body: `<label class="f" for="amt">Amount (${base.code})</label><div class="amount-box"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" autofocus></div>
+      <label class="f">What was it for?<input id="desc" placeholder="e.g. Tea, Diesel"></label>
+      <label class="f">Paid by<select id="payer"><option value="fund">Common fund</option>${members.map(m => `<option value="${m.id}"${last.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+      <p class="hint">Shared equally by all ${members.length} member${members.length === 1 ? '' : 's'}. Use “More options” for other splits, currency or a receipt.</p>`,
+    actions: [
+      { label: 'More options', onClick: async h => { h.close(); await expenseForm(tripId); } },
+      { label: 'Save', cls: 'pri', onClick: async h => {
+        const el = h.el, amt = toMinor($('#amt', el).value, base.digits), payer = $('#payer', el).value;
+        if (!amt) throw new Error('Enter the amount.');
+        await st().saveExpense(tripId, { date: todayIso(), description: $('#desc', el).value.trim(), category_id: last.cat || 'cat-other',
+          paid_by_type: payer === 'fund' ? 'fund' : 'member', paid_by_member_id: payer === 'fund' ? null : payer, payment_mode: last.mode || 'cash',
+          split_mode: 'equal', included: members.map(m => m.id), original_amount_minor: amt, original_currency_code: base.code });
+        await st().setSetting('last_expense_' + tripId, { ...last, payer });
+        h.close(); await S.refresh(); toast('Expense saved');
+      } }
+    ]
+  });
+  return h;
+}

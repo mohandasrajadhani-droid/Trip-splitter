@@ -3,4 +3,7 @@
     <string name="title_activity_main">Trip Splitter</string>
     <string name="package_name">in.tripsplitter.app</string>
     <string name="custom_url_scheme">in.tripsplitter.app</string>
+    <string name="widget_description">Who should pay next and a quick “Add expense” button</string>
+    <string name="shortcut_add_short">Add expense</string>
+    <string name="shortcut_add_long">Add an expense</string>
 </resources>
