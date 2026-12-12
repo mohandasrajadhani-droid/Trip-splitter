@@ -71,7 +71,13 @@ jobs:
           TASKS="assembleDebug assembleStaging"
           if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then TASKS="$TASKS assembleRelease bundleRelease"; fi
           set -o pipefail
-          ./gradlew $TASKS --no-daemon --stacktrace 2>&1 | tee ../build.log
+          ok=0
+          for i in 1 2 3; do
+            if ./gradlew $TASKS --no-daemon --stacktrace 2>&1 | tee ../build.log; then ok=1; break; fi
+            grep -qE "status code 429|Could not GET|Could not HEAD|Read timed out|Connection reset|Could not download" ../build.log || break
+            echo "::warning::Dependency download problem, retrying in 60s (attempt $i)"; sleep 60
+          done
+          [ "$ok" = 1 ]
 
       - name: Report build errors as annotations
         if: failure()
