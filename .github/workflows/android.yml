@@ -68,7 +68,7 @@ jobs:
           TS_KEY_PASSWORD: ${{ secrets.TS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          TASKS="assembleDebug assembleTesting"
+          TASKS="assembleDebug assembleStaging"
           if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then TASKS="$TASKS assembleRelease bundleRelease"; fi
           set -o pipefail
           ./gradlew $TASKS --no-daemon --stacktrace 2>&1 | tee ../build.log
@@ -99,7 +99,7 @@ jobs:
           C=$(grep -oP 'versionCode \K[0-9]+' android/app/build.gradle)
           mkdir -p out
           cp android/app/build/outputs/apk/debug/*.apk     "out/TripSplitter-${V}-dev-debug.apk"
-          cp android/app/build/outputs/apk/testing/*.apk   "out/TripSplitter-${V}-test.apk"
+          cp android/app/build/outputs/apk/staging/*.apk   "out/TripSplitter-${V}-test.apk"
           if [ -d android/app/build/outputs/apk/release ]; then
             cp android/app/build/outputs/apk/release/*.apk "out/TripSplitter-${V}-release-signed.apk"
             cp android/app/build/outputs/bundle/release/*.aab "out/TripSplitter-${V}-release.aab" || true

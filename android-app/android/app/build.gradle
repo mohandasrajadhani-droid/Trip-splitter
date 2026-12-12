@@ -44,8 +44,8 @@ android {
             debuggable true
             resValue "string", "app_name", "Trip Splitter Dev"
         }
-        // Testing APK: release-like (not debuggable), signed with the debug key, installs as "Trip Splitter Test".
-        testing {
+        // Testing APK ("staging" build type; Gradle reserves names starting with "test"): release-like (not debuggable), signed with the debug key, installs as "Trip Splitter Test".
+        staging {
             initWith release
             applicationIdSuffix ".test"
             versionNameSuffix "-test"
@@ -84,6 +84,9 @@ dependencies {
     implementation project(':capacitor-cordova-android-plugins')
     implementation "androidx.work:work-runtime:2.10.5"
     implementation "androidx.documentfile:documentfile:1.1.0"
+    // Same SQLite library the database plugin uses, so backups can lock and copy the live database safely.
+    implementation "net.zetetic:sqlcipher-android:4.17.0@aar"
+    implementation "androidx.sqlite:sqlite:2.4.0"
 }
 
 apply from: 'capacitor.build.gradle'
