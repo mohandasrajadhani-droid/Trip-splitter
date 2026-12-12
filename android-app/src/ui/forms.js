@@ -1,0 +1,411 @@
+// Entry forms: trip, currency picker, expense (large), advance, settlement, member, people import, exchange rate.
+import { S, money, dmy } from './ctx.js';
+import { esc, $, $$, sheet, confirmDlg, alertDlg, toast, todayIso, overlays } from './ui.js';
+import { toMinor, minorToDecimal, parseRate, convertMinor, allocate, parseUnits } from '../core/money.js';
+import { getCurrency, searchCurrencies, curOf } from '../core/currency.js';
+import { captureReceipt, receiptSrc, deleteReceiptFiles, shareReceipt, pickContact, canPickContact, pickFile } from '../platform/platform.js';
+import { parseVcf, chatTextFromBytes, peopleFromText } from '../core/importers.js';
+
+const st = () => S.store;
+const curLabel = c => `${c.code} · ${c.name} (${c.symbol}, ${c.digits} decimals)`;
+const seg = (name, opts, val) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}"${v === val ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
+const radio = (el, name) => $(`input[name="${name}"]:checked`, el)?.value;
+
+// ------------------------------------------------------------------ currency picker
+export function pickCurrency(current, title = 'Choose currency') {
+  return new Promise(resolve => {
+    let chosen = null;
+    const h = sheet({
+      title, body: `<label class="f">Search by currency, code or country<input id="cq" class="inp" placeholder="e.g. dirham, AED, Thailand, yen" autocomplete="off" autofocus></label><div class="list picklist" id="cl"></div>`,
+      onMount(el) {
+        const draw = () => {
+          const L = searchCurrencies($('#cq', el).value, 80);
+          $('#cl', el).innerHTML = L.map(c => `<div class="item" data-c="${c.code}" role="button" tabindex="0"><span class="code">${c.code}</span><span><b>${esc(c.name)}</b><small style="display:block">${esc(c.countries.slice(0, 3).join(', '))}${c.countries.length > 3 ? '…' : ''}</small></span><span class="num">${esc(c.symbol)}<small style="display:block">${c.digits} dec</small></span></div>`).join('') || '<p class="empty">No currency matches.</p>';
+        };
+        $('#cq', el).addEventListener('input', draw); draw();
+        $('#cl', el).addEventListener('click', e => { const it = e.target.closest('[data-c]'); if (it) { chosen = it.dataset.c; h.close(); } });
+      },
+      onClose: () => resolve(chosen)
+    });
+  });
+}
+
+// ------------------------------------------------------------------ trip
+export async function tripForm(tripId) {
+  const t = tripId ? await st().getTrip(tripId) : null;
+  let cur = getCurrency(t?.base_currency_code || (await st().getSetting('last_currency', 'INR')));
+  let locked = false;
+  if (t) { const { snap } = await st().compute(tripId); locked = snap.advances.length + snap.expenses.length + snap.settlements.length > 0; }
+  const h = sheet({
+    title: t ? 'Edit trip' : 'New trip',
+    body: `<label class="f">Trip name<input name="name" value="${esc(t?.name || '')}" placeholder="e.g. Dubai family trip" autofocus></label>
+      <label class="f">Destination<input name="destination" value="${esc(t?.destination || '')}"></label>
+      <label class="f">Trip currency<button type="button" class="inp" id="curb" style="text-align:left"${locked ? ' disabled' : ''}></button></label>
+      <p class="hint">${locked ? 'The currency is locked because this trip already has money entries. Foreign-currency expenses can still be added with an exchange rate.' : 'All balances and settlements of this trip use this currency.'}</p>
+      <div class="two"><label class="f">Start date<input type="date" name="start" value="${esc(t?.start_date || todayIso())}"></label><label class="f">End date<input type="date" name="end" value="${esc(t?.end_date || '')}"></label></div>
+      <label class="f">Description<textarea name="description">${esc(t?.description || '')}</textarea></label>
+      ${t ? `<label class="f">Status<select name="status">${[['active', 'Active'], ['completed', 'Completed'], ['archived', 'Archived']].map(([v, l]) => `<option value="${v}"${t.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : `<label class="f">Your name (organiser)<input name="org" value="Me"></label>`}`,
+    onMount(el) {
+      const show = () => { $('#curb', el).textContent = curLabel(cur); };
+      show();
+      $('#curb', el).addEventListener('click', async () => { const c = await pickCurrency(cur.code); if (c) { cur = getCurrency(c); show(); } });
+    },
+    actions: [
+      ...(t ? [{ label: 'Delete', cls: 'danger', onClick: async h => {
+        if (!(await confirmDlg(`Delete “${t.name}” with all its members, advances, expenses, settlements and receipts? This cannot be undone.\n\nTake a backup first if you may need it.`, { ok: 'Delete trip', danger: true }))) return;
+        const files = await st().deleteTrip(tripId); await deleteReceiptFiles(files); h.close(); S.view = 'home'; S.tripId = null; await S.refresh(); toast('Trip deleted');
+      } }] : []),
+      { label: 'Save', cls: 'pri', onClick: async h => {
+        const v = n => $(`[name="${n}"]`, h.el)?.value;
+        if (t) await st().updateTrip(tripId, { name: v('name'), destination: v('destination'), description: v('description'), start_date: v('start'), end_date: v('end'), status: v('status'), currency: cur.code });
+        else {
+          const id = await st().createTrip({ name: v('name'), destination: v('destination'), description: v('description'), start_date: v('start'), end_date: v('end'), currency: cur.code, organiser_name: v('org') });
+          await st().setSetting('last_currency', cur.code); S.view = 'trip'; S.tripId = id; S.tab = 'members';
+        }
+        h.close(); await S.refresh(); toast(t ? 'Trip saved' : 'Trip created. Add the members next.');
+      } }
+    ]
+  });
+  return h;
+}
+
+// ------------------------------------------------------------------ expense (large entry screen)
+export async function expenseForm(tripId, expenseId) {
+  const { snap } = await st().compute(tripId);
+  const trip = snap.trip, base = getCurrency(trip.base_currency_code), members = snap.members;
+  const cats = await st().listCategories(), rates = await st().listRates(tripId);
+  const ex = expenseId ? snap.expenses.find(e => e.id === expenseId) : null;
+  const receipts = expenseId ? await st().listReceipts(expenseId) : [];
+  const pending = []; let saved = false;
+  const last = await st().getSetting('last_expense_' + tripId, {});
+  const f = {
+    oc: getCurrency(ex?.original_currency_code || last.currency || base.code) || base,
+    rate: ex?.exchange_rate || '', rateDate: ex?.exchange_rate_date || todayIso(), source: ex?.exchange_rate_source || 'manual',
+    inc: new Set(ex ? ex.shares.map(s => s.member_id) : members.map(m => m.id))
+  };
+  if (!ex && f.oc.code !== base.code) { const lr = rates.find(r => r.from_code === f.oc.code); if (lr) { f.rate = lr.rate; f.rateDate = lr.rate_date; f.source = 'saved'; } }
+  const unitsOf = {}, exactOf = {};
+  for (const s of ex?.shares || []) { unitsOf[s.member_id] = s.units ?? '1'; if (s.exact_minor !== null && s.exact_minor !== undefined) exactOf[s.member_id] = minorToDecimal(s.exact_minor, base.digits); }
+  const payModes = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']];
+  const many = members.length > 12;
+
+  const h = sheet({
+    title: ex ? 'Edit expense' : 'Add expense',
+    body: `<label class="f" for="amt">Amount</label>
+      <div class="amount-box"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${ex ? esc(minorToDecimal(ex.original_amount_minor, f.oc.digits)) : ''}" ${ex ? '' : 'autofocus'} aria-label="Amount"><button type="button" class="cur" id="ocb" aria-label="Expense currency"></button></div>
+      <p class="hint" id="amth"></p>
+      <div class="conv" id="fx" hidden>
+        <label class="f" style="margin-bottom:8px"><span id="fxl"></span><input id="rate" inputmode="decimal" class="inp" autocomplete="off" value="${esc(f.rate)}"></label>
+        <div id="fxsaved" class="row" style="margin-bottom:10px"></div>
+        <label class="f">Rate date<input type="date" id="rdate" value="${esc(f.rateDate)}"></label>
+        <p style="font-size:20px;font-weight:800;margin:4px 0" id="fxres"></p>
+        <label class="chk"><input type="checkbox" id="rok"${ex && ex.original_currency_code !== base.code ? ' checked' : ''}> <span id="rokl">I confirm this exchange rate</span></label>
+      </div>
+      <div class="two"><label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label>
+        <label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option></select></label></div>
+      <label class="f">Description<input id="desc" value="${esc(ex?.description || '')}" placeholder="e.g. Breakfast at hotel"></label>
+      <label class="f">Paid by<select id="payer"><option value="fund">Common fund (organiser's cash)</option>${members.map(m => `<option value="${m.id}"${ex?.paid_by_member_id === m.id ? ' selected' : ''}>${esc(m.name)} — own money</option>`).join('')}</select></label>
+      <div class="f" style="margin-bottom:0">Payment mode</div><div id="pmw">${seg('pm', payModes, ex?.payment_mode || last.mode || 'cash')}</div>
+      <details${ex?.reference || ex?.notes ? ' open' : ''}><summary style="min-height:44px;font-weight:600">Reference and notes</summary>
+        <label class="f">Transaction reference<input id="ref" value="${esc(ex?.reference || '')}" placeholder="UPI / bill number"></label>
+        <label class="f">Notes<textarea id="notes">${esc(ex?.notes || '')}</textarea></label></details>
+      <div class="f" style="margin:10px 0 0">Split</div>${seg('sm', [['equal', 'Equal'], ['units', 'By units'], ['exact', 'Exact amount']], ex?.split_mode || 'equal')}
+      <div class="row" style="margin-bottom:6px"><button type="button" class="btn ghost" id="all">All</button><button type="button" class="btn ghost" id="none">None</button>${many ? '<input id="mq" class="inp grow" placeholder="Find member" style="margin:0;min-height:52px">' : ''}</div>
+      <div id="rows">${members.map(m => `<label class="srow" data-id="${m.id}" data-n="${esc(m.name.toLowerCase())}"><input type="checkbox" value="${m.id}"${f.inc.has(m.id) ? ' checked' : ''}><span>${esc(m.name)}</span>
+        <span class="mu"><input class="n u" inputmode="decimal" value="${esc(unitsOf[m.id] ?? '1')}" aria-label="Units for ${esc(m.name)}"><input class="n x" inputmode="decimal" value="${esc(exactOf[m.id] ?? '')}" placeholder="0" aria-label="Amount for ${esc(m.name)}"></span><output></output></label>`).join('')}</div>
+      <p id="smsg" style="font-weight:700;margin:10px 0"></p>
+      <h2>Receipts</h2><div class="thumbs" id="thumbs"></div>
+      <div class="row"><button type="button" class="btn grow" id="cam">Take photo</button><button type="button" class="btn grow" id="gal">Choose photo</button></div>`,
+    onMount(el, hs) {
+      const g = id => $('#' + id, el);
+      const pmSeg = () => {
+        const member = g('payer').value !== 'fund', modes = member ? [...payModes, ['card', 'Card'], ['other', 'Other']] : payModes;
+        const cur = radio(el, 'pm') || 'cash';
+        g('pmw').innerHTML = seg('pm', modes, modes.some(m => m[0] === cur) ? cur : 'cash');
+      };
+      const showCur = () => {
+        g('ocb').textContent = f.oc.code;
+        const foreign = f.oc.code !== base.code;
+        g('fx').hidden = !foreign;
+        g('amth').textContent = foreign ? `${f.oc.name} — converted to ${base.code} for the trip` : `${base.name}`;
+        if (foreign) {
+          g('fxl').textContent = `Exchange rate: ${base.code} for 1 ${f.oc.code}`;
+          const saved = rates.filter(r => r.from_code === f.oc.code).slice(0, 4);
+          g('fxsaved').innerHTML = saved.length ? '<span class="lab">Saved:</span>' + saved.map(r => `<button type="button" class="btn ghost" style="min-height:44px" data-rate="${esc(r.rate)}" data-rd="${r.rate_date}">${esc(r.rate)} · ${dmy(r.rate_date)}</button>`).join('') : '<span class="hint" style="margin:0">No saved rate yet for this currency.</span>';
+        }
+      };
+      const read = () => {
+        const amt = toMinor(g('amt').value, f.oc.digits), mode = radio(el, 'sm');
+        let conv = null;
+        if (amt && f.oc.code !== base.code) { const r = parseRate(g('rate').value); conv = r ? convertMinor(amt, f.oc.digits, r, base.digits) : null; }
+        else conv = amt;
+        return { amt, mode, conv };
+      };
+      const update = () => {
+        const { amt, mode, conv } = read();
+        $$('.srow', el).forEach(r => { r.className = 'srow m-' + mode + (r.querySelector('input[type=checkbox]').checked ? '' : ' off'); const u = $('.u', r), x = $('.x', r); u.hidden = mode !== 'units'; x.hidden = mode !== 'exact'; $('.mu', r).hidden = mode === 'equal'; });
+        if (f.oc.code !== base.code) {
+          g('fxres').textContent = conv ? `= ${money(conv, base.code)}` : amt ? 'Enter the rate' : '';
+          g('rokl').textContent = parseRate(g('rate').value) ? `I confirm 1 ${f.oc.code} = ${parseRate(g('rate').value).text} ${base.code}` : 'I confirm this exchange rate';
+        }
+        const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value);
+        let shares = {}, msg = `${inc.length} of ${members.length} sharing`;
+        try {
+          if (conv && inc.length) {
+            if (mode === 'equal') allocate(conv, inc.map(() => 1)).forEach((v, i) => (shares[inc[i]] = v));
+            else if (mode === 'units') { const w = inc.map(id => parseUnits($(`.srow[data-id="${id}"] .u`, el).value || '0') ?? 0); if (w.some(x => x > 0)) allocate(conv, w).forEach((v, i) => (shares[inc[i]] = v)); }
+            else { let s = 0; inc.forEach(id => { const v = toMinor($(`.srow[data-id="${id}"] .x`, el).value || '0', base.digits) || 0; shares[id] = v; s += v; }); const d = conv - s; msg += d ? (d > 0 ? ` · ${money(d, base.code)} left to assign` : ` · ${money(-d, base.code)} too much`) : ' · amounts match ✓'; }
+          }
+        } catch { /* incomplete input */ }
+        if (mode === 'units') msg += ' · units like 1, 0.5 (child), 2 (couple)';
+        g('smsg').textContent = msg;
+        $$('.srow', el).forEach(r => { const id = r.dataset.id; r.querySelector('output').textContent = inc.includes(id) ? (shares[id] !== undefined ? money(shares[id], base.code, 'symbol') : '—') : 'excluded'; });
+      };
+      const drawThumbs = async () => {
+        const all = [...receipts.map(r => ({ ...r, saved: true })), ...pending.map(p => ({ ...p, saved: false }))];
+        const srcs = await Promise.all(all.map(r => receiptSrc(r.file_name).catch(() => '')));
+        g('thumbs').innerHTML = all.map((r, i) => `<figure><img src="${esc(srcs[i])}" alt="Receipt ${i + 1}" data-view="${i}"><button type="button" data-del="${i}" aria-label="Remove receipt">✕</button></figure>`).join('') || '<p class="hint" style="margin:0">No receipt attached.</p>';
+        g('thumbs').onclick = async e => {
+          const d = e.target.closest('[data-del]'), v = e.target.closest('[data-view]');
+          if (v) viewImage(srcs[+v.dataset.view], all[+v.dataset.view].file_name);
+          if (!d) return;
+          const r = all[+d.dataset.del];
+          if (!(await confirmDlg('Remove this receipt photo?', { ok: 'Remove', danger: true }))) return;
+          if (r.saved) { await st().deleteReceipt(r.id); await deleteReceiptFiles([r.file_name]); receipts.splice(receipts.indexOf(receipts.find(x => x.id === r.id)), 1); }
+          else { pending.splice(pending.indexOf(pending.find(x => x.file_name === r.file_name)), 1); await deleteReceiptFiles([r.file_name]); }
+          drawThumbs();
+        };
+      };
+      const addReceipt = async cam => { try { const r = await captureReceipt(cam); if (r) { pending.push(r); drawThumbs(); } } catch (e) { hs.err('Could not get the photo: ' + (e.message || e)); } };
+      g('cam').onclick = () => addReceipt(true); g('gal').onclick = () => addReceipt(false);
+      g('ocb').onclick = async () => { const c = await pickCurrency(f.oc.code, 'Expense currency'); if (c) { f.oc = getCurrency(c); const lr = rates.find(r => r.from_code === c); if (lr && !g('rate').value) { g('rate').value = lr.rate; g('rdate').value = lr.rate_date; f.source = 'saved'; } g('rok').checked = false; showCur(); update(); } };
+      g('fxsaved').onclick = e => { const b = e.target.closest('[data-rate]'); if (!b) return; g('rate').value = b.dataset.rate; g('rdate').value = b.dataset.rd; f.source = 'saved'; g('rok').checked = false; update(); };
+      g('rate').addEventListener('input', () => { f.source = 'manual'; g('rok').checked = false; });
+      g('all').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => { if (!c.closest('.srow').hidden) c.checked = true; }); update(); };
+      g('none').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => (c.checked = false)); update(); };
+      if (many) g('mq').addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.srow', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
+      g('cat').addEventListener('change', async e => {
+        if (e.target.value !== '__new') return;
+        const name = await askText('New category', 'Category name');
+        if (!name) { e.target.value = 'cat-other'; return; }
+        const id = await st().addCategory(name); cats.push({ id, name });
+        e.target.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(name)}</option>`); e.target.value = id;
+      });
+      g('payer').addEventListener('change', () => { pmSeg(); update(); });
+      el.addEventListener('input', update); el.addEventListener('change', update);
+      if (ex) g('payer').value = ex.paid_by_type === 'fund' ? 'fund' : ex.paid_by_member_id;
+      pmSeg(); if (ex) { const r = $(`input[name=pm][value="${ex.payment_mode}"]`, el); if (r) r.checked = true; }
+      showCur(); update(); drawThumbs();
+      hs.collect = () => {
+        const { amt, mode } = read();
+        if (!amt) throw new Error(`Enter the amount (${f.oc.digits} decimal places for ${f.oc.code}).`);
+        const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value);
+        const units = {}, exact = {};
+        for (const id of inc) {
+          units[id] = $(`.srow[data-id="${id}"] .u`, el).value.trim() || '1';
+          if (mode === 'exact') { const v = toMinor($(`.srow[data-id="${id}"] .x`, el).value || '0', base.digits); if (v === null) throw new Error('Check the exact amounts.'); exact[id] = v; }
+        }
+        const payer = g('payer').value;
+        return { id: ex?.id, date: g('date').value, category_id: g('cat').value === '__new' ? 'cat-other' : g('cat').value, description: g('desc').value.trim(),
+          paid_by_type: payer === 'fund' ? 'fund' : 'member', paid_by_member_id: payer === 'fund' ? null : payer, payment_mode: radio(el, 'pm') || 'cash',
+          reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode, included: inc, units, exact,
+          original_amount_minor: amt, original_currency_code: f.oc.code, exchange_rate: g('rate').value.trim(), exchange_rate_date: g('rdate').value,
+          exchange_rate_source: f.source, rate_approved: g('rok').checked };
+      };
+    },
+    onClose: () => { if (!saved && pending.length) deleteReceiptFiles(pending.map(p => p.file_name)); },
+    actions: [
+      ...(ex ? [{ label: 'Delete', cls: 'danger', onClick: async h => {
+        if (!(await confirmDlg(`Delete “${ex.description || ex.category_name}” (${money(ex.converted_amount_minor, base.code)})? Shares and receipts of this expense are removed too.`, { ok: 'Delete', danger: true }))) return;
+        const files = await st().deleteExpense(ex.id); await deleteReceiptFiles(files); h.close(); await S.refresh(); toast('Expense deleted');
+      } }] : []),
+      { label: ex ? 'Save changes' : 'Save expense', cls: 'pri', onClick: async h => {
+        const p = h.collect();
+        if (!ex) {
+          const dup = await st().findDuplicateExpense(tripId, p);
+          if (dup.length && !(await confirmDlg(`An expense with the same date, amount and description already exists (${dmy(dup[0].date)}, ${money(dup[0].converted_amount_minor, base.code)}). Save this one as well?`, { ok: 'Save anyway' }))) return;
+        }
+        const id = await st().saveExpense(tripId, p);
+        for (const r of pending) await st().addReceipt(id, r);
+        saved = true;
+        await st().setSetting('last_expense_' + tripId, { currency: p.original_currency_code, cat: p.category_id, mode: p.payment_mode });
+        h.close(); await S.refresh(); toast(ex ? 'Expense updated' : 'Expense saved');
+      } }
+    ]
+  });
+  return h;
+}
+
+function viewImage(src, fileName) {
+  const el = document.createElement('div'); el.className = 'viewer';
+  el.innerHTML = `<img src="${esc(src)}" alt="Receipt"><div class="foot"><button class="btn" data-s>Share</button><button class="btn" data-c>Close</button></div>`;
+  const h = { close() { el.remove(); const i = overlays.indexOf(h); if (i >= 0) overlays.splice(i, 1); } };
+  el.querySelector('[data-c]').onclick = () => h.close();
+  el.querySelector('[data-s]').onclick = () => shareReceipt(fileName).catch(e => toast(e.message));
+  document.getElementById('layer').appendChild(el); overlays.push(h);
+}
+
+export function askText(title, label, value = '') {
+  return new Promise(resolve => {
+    let out = null;
+    const h = sheet({ title, body: `<label class="f">${esc(label)}<input id="t" value="${esc(value)}" autofocus></label>`,
+      actions: [{ label: 'OK', cls: 'pri', onClick: h => { out = $('#t', h.el).value.trim(); h.close(); } }], onClose: () => resolve(out) });
+  });
+}
+
+// ------------------------------------------------------------------ advance
+export async function advanceForm(tripId, advanceId) {
+  const { snap } = await st().compute(tripId);
+  const base = curOf(snap.trip.base_currency_code), members = snap.members;
+  const a = advanceId ? snap.advances.find(x => x.id === advanceId) : null;
+  const many = members.length > 12;
+  sheet({
+    title: a ? 'Edit advance' : 'Add advance',
+    body: `<label class="f" for="amt">Amount ${a ? '' : 'per member'} (${base.code})</label><div class="amount-box"><input id="amt" inputmode="decimal" value="${a ? esc(minorToDecimal(a.amount_minor, base.digits)) : ''}" placeholder="0" autofocus></div>
+      ${a ? `<label class="f">Received from<select id="mid">${members.map(m => `<option value="${m.id}"${m.id === a.member_id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>`
+        : `<div class="row"><span class="f grow" style="margin:0">Received from</span><button type="button" class="btn ghost" id="all">Select all</button></div>${many ? '<input id="mq" class="inp" placeholder="Find member">' : ''}
+        <div id="who" class="list" style="margin-top:6px">${members.map(m => `<label class="chk" data-n="${esc(m.name.toLowerCase())}" style="border-bottom:1px solid var(--line)"><input type="checkbox" value="${m.id}"> ${esc(m.name)}</label>`).join('')}</div>`}
+      <p id="tot" style="font-weight:700"></p>
+      <div class="two"><label class="f">Date<input type="date" id="date" value="${esc(a?.date || todayIso())}"></label><label class="f">Reference<input id="ref" value="${esc(a?.reference || '')}" placeholder="UPI ref"></label></div>
+      <div class="f" style="margin-bottom:0">Received by</div>${seg('pm', [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']], a?.account_kind || 'cash')}
+      <label class="f">Note<input id="note" value="${esc(a?.note || '')}" placeholder="e.g. Top-up"></label>`,
+    onMount(el, h) {
+      const upd = () => { if (a) return; const n = $$('#who input:checked', el).length, v = toMinor($('#amt', el).value, base.digits) || 0; $('#tot', el).textContent = n ? `${n} member${n > 1 ? 's' : ''} × ${money(v, base.code)} = ${money(v * n, base.code)}` : 'Tick the members who paid this amount.'; };
+      el.addEventListener('input', upd); el.addEventListener('change', upd); upd();
+      if (!a) $('#all', el).onclick = () => { const boxes = $$('#who input', el).filter(c => !c.closest('label').hidden), all = boxes.every(c => c.checked); boxes.forEach(c => (c.checked = !all)); upd(); };
+      if (many && !a) $('#mq', el).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('#who label', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
+    },
+    actions: [
+      ...(a ? [{ label: 'Delete', cls: 'danger', onClick: async h => { if (!(await confirmDlg(`Delete this advance of ${money(a.amount_minor, base.code)} from ${a.member_name}?`, { ok: 'Delete', danger: true }))) return; await st().deleteAdvance(a.id); h.close(); await S.refresh(); toast('Advance deleted'); } }] : []),
+      { label: 'Save', cls: 'pri', onClick: async h => {
+        const el = h.el, amount = toMinor($('#amt', el).value, base.digits);
+        if (!amount || amount <= 0) throw new Error(`Enter an amount above zero (${base.digits} decimals for ${base.code}).`);
+        const ids = a ? [$('#mid', el).value] : $$('#who input:checked', el).map(c => c.value);
+        if (!ids.length) throw new Error('Tick at least one member.');
+        const date = $('#date', el).value;
+        const dups = []; for (const id of ids) if ((await st().findDuplicateAdvance(tripId, id, amount, date, a?.id)).length) dups.push(members.find(m => m.id === id).name);
+        if (dups.length && !(await confirmDlg(`An advance of the same amount on the same date already exists for: ${dups.join(', ')}. Add again?`, { ok: 'Add anyway' }))) return;
+        await st().saveAdvance(tripId, { id: a?.id, member_id: ids[0], member_ids: ids, amount_minor: amount, date, mode: radio(el, 'pm'), reference: $('#ref', el).value.trim(), note: $('#note', el).value.trim() });
+        h.close(); await S.refresh(); toast(ids.length > 1 ? `${ids.length} advances saved` : 'Advance saved');
+      } }
+    ]
+  });
+}
+
+// ------------------------------------------------------------------ settlement
+export async function settlementForm(tripId, memberId) {
+  const { snap, calc } = await st().compute(tripId);
+  const base = curOf(snap.trip.base_currency_code), m = calc.members.find(x => x.id === memberId), org = snap.members.find(x => x.is_organiser);
+  const dir0 = m.balance > 0 ? 'organiser_to_member' : 'member_to_organiser', full = Math.abs(m.balance);
+  sheet({
+    title: 'Record settlement',
+    body: `<p style="font-size:19px"><b>${esc(m.name)}</b>: ${m.balance < 0 ? `owes <b class="neg">${money(-m.balance, base.code)}</b>` : m.balance > 0 ? `is owed <b class="pos">${money(m.balance, base.code)}</b>` : 'is settled'}</p>
+      ${seg('dir', [['member_to_organiser', `${m.name} pays ${org?.name || 'organiser'}`], ['organiser_to_member', `Refund to ${m.name}`]], dir0)}
+      <label class="f" for="amt">Amount (${base.code})</label><div class="amount-box"><input id="amt" inputmode="decimal" value="${full ? esc(minorToDecimal(full, base.digits)) : ''}" autofocus></div>
+      <p class="hint" id="kind"></p>
+      <div class="two"><label class="f">Date<input type="date" id="date" value="${todayIso()}"></label><label class="f">Reference<input id="ref" placeholder="UPI / receipt no."></label></div>
+      <div class="f" style="margin-bottom:0">Mode</div>${seg('pm', [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']], 'upi')}
+      <label class="f">Note<input id="note"></label>`,
+    onMount(el) {
+      const upd = () => { const v = toMinor($('#amt', el).value, base.digits) || 0, d = radio(el, 'dir'); const due = d === dir0 ? full : 0;
+        $('#kind', el).textContent = !v ? '' : v === due ? 'Full settlement' : v < due ? `Part payment — ${money(due - v, base.code)} will remain` : `More than the balance by ${money(v - due, base.code)}`; };
+      el.addEventListener('input', upd); el.addEventListener('change', upd); upd();
+    },
+    actions: [{ label: 'Save', cls: 'pri', onClick: async h => {
+      const el = h.el, amount = toMinor($('#amt', el).value, base.digits), d = radio(el, 'dir');
+      if (!amount || amount <= 0) throw new Error('Enter an amount above zero.');
+      const due = d === dir0 ? full : 0;
+      if (amount > due && !(await confirmDlg(`This is ${money(amount - due, base.code)} more than the current balance. ${d === 'member_to_organiser' ? `${m.name} will then be owed a refund.` : `${m.name} will then owe money.`} Save anyway?`, { ok: 'Save anyway' }))) return;
+      await st().addSettlement(tripId, { member_id: memberId, direction: d, amount_minor: amount, date: $('#date', el).value, mode: radio(el, 'pm'), reference: $('#ref', el).value.trim(), note: $('#note', el).value.trim() });
+      h.close(); await S.refresh(); toast('Settlement recorded');
+    } }]
+  });
+}
+
+// ------------------------------------------------------------------ member
+export async function memberForm(tripId, memberId) {
+  const m = memberId ? (await st().listMembers(tripId)).find(x => x.id === memberId) : null;
+  sheet({
+    title: m ? 'Edit member' : 'Add member',
+    body: `<label class="f">Name<input id="name" value="${esc(m?.name || '')}" autofocus></label>
+      <label class="f">Mobile number<input id="phone" type="tel" inputmode="tel" value="${esc(m?.phone || '')}"></label>
+      ${canPickContact && !m ? '<button type="button" class="btn big" id="pc">Pick from phone contacts</button><p class="hint" style="margin-top:6px">Opens your contacts app. Trip Splitter does not get access to your other contacts.</p>' : ''}
+      <label class="chk"><input type="checkbox" id="org"${m?.is_organiser ? ' checked' : ''}> Organiser (holds the common fund)</label>
+      <label class="f">Notes<input id="notes" value="${esc(m?.notes || '')}"></label>`,
+    onMount(el) { const b = $('#pc', el); if (b) b.onclick = async () => { const c = await pickContact(); if (c) { $('#name', el).value = c.name; $('#phone', el).value = c.phone; } }; },
+    actions: [
+      ...(m ? [{ label: 'Remove', cls: 'danger', onClick: async h => { if (!(await confirmDlg(`Remove ${m.name} from this trip?`, { ok: 'Remove', danger: true }))) return; await st().deleteMember(m.id); h.close(); await S.refresh(); toast('Member removed'); } }] : []),
+      { label: 'Save', cls: 'pri', onClick: async h => {
+        const el = h.el, v = { name: $('#name', el).value, phone: $('#phone', el).value, is_organiser: $('#org', el).checked, notes: $('#notes', el).value };
+        if (m) await st().updateMember(m.id, v); else await st().addMember(tripId, v);
+        h.close(); await S.refresh(); toast(m ? 'Member saved' : 'Member added');
+      } }
+    ]
+  });
+}
+
+/** Add several contacts one after another with the system picker. */
+export async function addFromContacts(tripId) {
+  const got = [];
+  while (true) {
+    const c = await pickContact(); if (!c) break;
+    got.push(c);
+    if (!(await confirmDlg(`${c.name} (${c.phone}) picked. Pick another contact?`, { ok: 'Pick another', cancel: 'Done' }))) break;
+  }
+  if (got.length) await addPeople(tripId, got);
+}
+
+async function addPeople(tripId, list) {
+  const r = await st().addMembersBulk(tripId, list);
+  await S.refresh();
+  if (r.skipped.length) await alertDlg(`${r.added.length} added.\nSkipped ${r.skipped.length}:\n` + r.skipped.slice(0, 15).map(s => `• ${s.name}: ${s.reason}`).join('\n') + (r.skipped.length > 15 ? '\n…' : ''), 'Members added');
+  else toast(`${r.added.length} member${r.added.length === 1 ? '' : 's'} added`);
+}
+
+/** Choose people from a list (VCF, WhatsApp export, pasted text). */
+export function choosePeople(tripId, list, source, preselect) {
+  if (!list.length) { alertDlg(`No people found in the ${source}.`); return; }
+  sheet({
+    title: 'Choose members',
+    body: `<p class="hint" style="margin:0 0 10px">${list.length} people found in the ${esc(source)}. Tick the people on this trip; anyone already added is skipped.</p>
+      <div class="row"><input id="q" class="inp grow" placeholder="Search" style="margin:0"><button type="button" class="btn ghost" id="all">All / none</button></div>
+      <div class="list" style="margin-top:8px">${list.map((c, i) => `<label class="chk" data-n="${esc(c.name.toLowerCase())}" style="border-bottom:1px solid var(--line);align-items:flex-start;padding:8px 0"><input type="checkbox" value="${i}"${preselect && !c.left ? ' checked' : ''}>
+        <span class="grow">${esc(c.name)} <span class="mut">${c.phones?.length > 1 ? `· ${c.phones.length} numbers` : esc(c.phone && c.phone !== c.name ? c.phone : '')}${c.left ? ' · left the group' : ''}</span>
+        ${c.phones?.length > 1 ? `<select class="inp" data-ph="${i}" style="margin-top:6px">${c.phones.map(p => `<option value="${esc(p.num)}">${esc(p.num)}${p.lab ? ' – ' + esc(p.lab) : ''}</option>`).join('')}</select>` : ''}</span></label>`).join('')}</div>`,
+    onMount(el) {
+      $('#q', el).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.list label', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
+      $('#all', el).onclick = () => { const b = $$('.list label:not([hidden]) input', el), all = b.every(c => c.checked); b.forEach(c => (c.checked = !all)); };
+    },
+    actions: [{ label: 'Add selected', cls: 'pri', onClick: async h => {
+      const sel = $$('.list input:checked', h.el).map(c => { const i = +c.value, p = list[i]; return { name: p.name, phone: $(`[data-ph="${i}"]`, h.el)?.value || p.phone || '' }; });
+      if (!sel.length) throw new Error('Tick at least one person.');
+      h.close(); await addPeople(tripId, sel);
+    } }]
+  });
+}
+
+export async function importPeopleFile(tripId, kind) {
+  const f = await pickFile(kind === 'vcf' ? '.vcf,text/vcard,text/x-vcard' : '.txt,.zip,text/plain,application/zip');
+  if (!f) return;
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  if (kind === 'vcf') choosePeople(tripId, parseVcf(new TextDecoder().decode(bytes)), 'contacts file', false);
+  else choosePeople(tripId, peopleFromText(chatTextFromBytes(bytes)), 'WhatsApp chat', true);
+}
+
+export function pastePeople(tripId) {
+  sheet({ title: 'Paste names', body: `<label class="f">Names and numbers, one per line or separated by commas<textarea id="t" style="min-height:200px" placeholder="Anil 9847012345&#10;Biju&#10;+91 98950 11111" autofocus></textarea></label>`,
+    actions: [{ label: 'Find people', cls: 'pri', onClick: h => { const t = $('#t', h.el).value; if (!t.trim()) throw new Error('Paste some names first.'); h.close(); choosePeople(tripId, peopleFromText(t), 'pasted text', true); } }] });
+}
+
+// ------------------------------------------------------------------ exchange rate
+export async function rateForm(tripId) {
+  const t = await st().getTrip(tripId); let c = null;
+  sheet({
+    title: 'Save exchange rate',
+    body: `<label class="f">Currency<button type="button" class="inp" id="cb" style="text-align:left">Choose currency…</button></label>
+      <label class="f"><span id="rl">Rate</span><input id="rate" inputmode="decimal" class="inp"></label>
+      <label class="f">Rate date<input type="date" id="rd" value="${todayIso()}"></label><label class="f">Note<input id="note" placeholder="e.g. Airport exchange counter"></label>`,
+    onMount(el) { $('#cb', el).onclick = async () => { const x = await pickCurrency(null, 'Foreign currency'); if (x && x !== t.base_currency_code) { c = x; $('#cb', el).textContent = curLabel(getCurrency(x)); $('#rl', el).textContent = `${t.base_currency_code} for 1 ${x}`; } }; },
+    actions: [{ label: 'Save rate', cls: 'pri', onClick: async h => { if (!c) throw new Error('Choose the foreign currency.'); await st().saveRate(tripId, { from_code: c, rate: $('#rate', h.el).value, rate_date: $('#rd', h.el).value, note: $('#note', h.el).value }); h.close(); await S.refresh(); toast('Rate saved'); } }]
+  });
+}

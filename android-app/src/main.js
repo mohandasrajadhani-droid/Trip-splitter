@@ -1,1 +1,300 @@
-document.body.textContent='Trip Splitter';
+// Trip Splitter — app shell, screens and navigation.
+import { S, money, dmy } from './ui/ctx.js';
+import { esc, $, $$, toast, confirmDlg, alertDlg, closeTop, overlays, sheet } from './ui/ui.js';
+import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative } from './platform/platform.js';
+import { Store } from './db/store.js';
+import { SCHEMA_VERSION } from './db/schema.js';
+import { CURRENCY_SOURCE, getCurrency, CURRENCIES } from './core/currency.js';
+import { buildReport, reportCatalog, toCSV, toPDF, shareTexts } from './core/reports.js';
+import { tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
+import { renderBackupScreen, backupAction, saveAutoSettings, syncBackupLog, checkLegacyStorage, backupSettings } from './ui/backup.js';
+
+const main = () => $('#main');
+const TABS = [['summary', 'Summary'], ['expenses', 'Expenses'], ['advances', 'Advances'], ['members', 'Members'], ['settle', 'Settle'], ['reports', 'Reports']];
+const STATUS = { active: ['Active', 'green'], completed: ['Completed', 'blue'], archived: ['Archived', ''] };
+const chip = s => `<span class="chip ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || s}</span>`;
+const balText = (b, code) => (b < 0 ? `<span class="neg">pays ${money(-b, code)}</span>` : b > 0 ? `<span class="pos">gets back ${money(b, code)}</span>` : '<span class="good">settled</span>');
+
+// ------------------------------------------------------------------ database lifecycle
+let driver = null;
+S.openDb = async () => { driver = await openDriver(); S.store = await new Store(driver).init(); };
+S.closeDb = async () => { try { await driver?.close(); } catch { /* already closed */ } };
+
+// ------------------------------------------------------------------ rendering
+S.refresh = render;
+async function render() {
+  try {
+    renderBar();
+    if (S.view === 'home') main().innerHTML = await homeView();
+    else if (S.view === 'trip') main().innerHTML = await tripView();
+    else if (S.view === 'settings') main().innerHTML = await settingsView();
+    renderFab();
+  } catch (e) { console.error(e); main().innerHTML = `<div class="warn"><b>Something went wrong.</b><br>${esc(e.message)}</div><div class="acts"><button class="btn" data-act="home">Go to home</button></div>`; }
+}
+
+async function renderBar() {
+  const bar = $('#bar'), tabs = $('#tabs');
+  if (S.view === 'trip') {
+    const t = await S.store.getTrip(S.tripId);
+    if (!t) { S.view = 'home'; return render(); }
+    bar.innerHTML = `<button class="icon" data-act="home" aria-label="Back to all trips">←</button><h1>${esc(t.name)}<span class="sub">${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${STATUS[t.status][0]}</span></h1><button class="icon" data-act="edit-trip" aria-label="Edit trip">✎</button>`;
+    tabs.hidden = false;
+    tabs.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" aria-current="${S.tab === k}">${l}</button>`).join('');
+  } else {
+    bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">←</button><h1>Backup &amp; settings</h1>` : `<h1>Trip Splitter</h1><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
+    tabs.hidden = true; tabs.innerHTML = '';
+  }
+}
+
+function renderFab() {
+  let f = $('.fab');
+  const show = S.view === 'home' || (S.view === 'trip' && ['summary', 'expenses'].includes(S.tab));
+  if (!show) { f?.remove(); return; }
+  if (!f) { f = document.createElement('button'); f.className = 'fab'; f.dataset.act = 'quick-exp'; document.body.appendChild(f); }
+  f.textContent = '+ Expense';
+}
+
+// ------------------------------------------------------------------ home / dashboard
+async function homeView() {
+  const d = await S.store.dashboard();
+  if (!d.totalTrips) return `<div class="hero"><div class="big" style="font-size:34px">No trips yet</div><p>Create a trip, add the members, collect advances and record expenses. Everything stays on this phone.</p></div>
+    <button class="btn big pri" data-act="new-trip">Create a trip</button>
+    <div class="card" style="margin-top:18px"><b>Used the earlier Trip Splitter?</b><p class="mut" style="margin:6px 0 10px">In the old app tap “Save to phone” or “Backup”, then import that file here.</p><button class="btn" data-act="go-settings">Import old data</button></div>`;
+  const groups = d.byCurrency.map(g => `<div class="card"><div class="row"><b class="grow" style="font-size:18px">${esc(g.currency)} trips</b><span class="mut">${g.trips} trip${g.trips > 1 ? 's' : ''} · ${g.active} active · ${g.members} participants</span></div>
+    <div class="grid"><div><span class="lab">Advances</span><b>${money(g.advances, g.currency)}</b></div><div><span class="lab">Expenses</span><b>${money(g.expenses, g.currency)}</b></div>
+    <div><span class="lab">To collect</span><b class="neg">${money(g.outstanding, g.currency)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(g.refundable, g.currency)}</b></div></div></div>`).join('');
+  return `<div class="row" style="margin-bottom:6px"><span class="lab grow">${d.totalTrips} trip${d.totalTrips > 1 ? 's' : ''} · ${d.activeTrips} active</span><button class="btn" data-act="new-trip">New trip</button></div>
+    ${d.byCurrency.length > 1 ? '<p class="hint" style="margin:4px 0 10px">Totals are kept separate for each currency.</p>' : ''}${groups}
+    <h2>Trips</h2><div class="list">${d.trips.map(t => `<div class="item" data-open="${t.id}" role="button" tabindex="0"><b>${esc(t.name)}${chip(t.status)}</b><span class="num mut">${esc(t.base_currency_code)}</span>
+      <small>${esc(t.destination ? t.destination + ' · ' : '')}${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} members · ${t.expense_count} expenses</small></div>`).join('')}</div>
+    <h2>Recent transactions</h2><div class="list">${d.recent.map(r => `<div class="item" data-open="${r.trip.id}"><span>${esc(r.text)}</span><span class="amt ${r.kind === 'expense' ? '' : 'pos'}">${money(r.amount, r.trip.base_currency_code, 'symbol')}</span><small>${dmy(r.date)} · ${esc(r.trip.name)} · ${r.kind}</small></div>`).join('') || '<p class="empty">Nothing recorded yet.</p>'}</div>`;
+}
+
+// ------------------------------------------------------------------ trip screens
+async function tripView() {
+  const { snap, calc } = await S.store.compute(S.tripId);
+  S.last = { snap, calc };
+  const code = snap.trip.base_currency_code;
+  switch (S.tab) {
+    case 'summary': return summaryTab(snap, calc, code);
+    case 'expenses': return expensesTab(snap, calc, code);
+    case 'advances': return advancesTab(snap, calc, code);
+    case 'members': return membersTab(snap, calc, code);
+    case 'settle': return settleTab(snap, calc, code);
+    case 'reports': return reportsTab(snap, calc, code);
+  }
+  return '';
+}
+
+function summaryTab(snap, calc, code) {
+  const T = calc.totals, mx = calc.byCategory[0]?.[1] || 1;
+  return `<div class="hero"><div class="lab">Cash in hand with organiser</div><div class="big ${T.cash < 0 ? 'neg' : ''}">${money(T.cash, code)}</div>
+    ${T.cash < 0 ? `<p class="warn">The fund has spent ${money(-T.cash, code)} more than it received. Collect more advance.</p>` : ''}
+    ${calc.reconciled ? '<p class="okbox" style="margin-bottom:0">Reconciled: member balances and Cash + UPI + Bank all equal cash in hand.</p>' : `<div class="warn"><b>Not reconciled.</b><br>${calc.problems.map(esc).join('<br>')}</div>`}</div>
+    <div class="grid"><div><span class="lab">Advances</span><b>${money(T.advances, code)}</b></div><div><span class="lab">Total expenses</span><b>${money(T.expenses, code)}</b></div>
+      <div><span class="lab">From fund</span><b>${money(T.fund_expenses, code)}</b></div><div><span class="lab">Paid personally</span><b>${money(T.personal_expenses, code)}</b></div>
+      <div><span class="lab">To collect</span><b class="neg">${money(T.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(T.refundable, code)}</b></div></div>
+    <h2>Fund by account</h2><div class="grid">${calc.accounts.map(a => `<div><span class="lab">${esc(a.name)}</span><b>${money(a.balance, code)}</b></div>`).join('')}</div>
+    <h2>Members</h2><div class="list">${calc.members.map(m => `<div class="item" data-stmt="${m.id}"><b>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b><span class="num">${m.is_organiser ? `<span class="mut">${money(m.balance, code)}</span>` : balText(m.balance, code)}</span><small>share ${money(m.share, code)} · paid in ${money(m.advances + m.personal + m.paid_in, code)}</small></div>`).join('')}</div>
+    ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}
+    <h2>Spending by category</h2>${calc.byCategory.length ? `<div class="bars">${calc.byCategory.map(([c, v]) => `<div><span>${esc(c)}</span><i style="width:${(v / mx * 100).toFixed(1)}%"></i><span class="num">${money(v, code, 'symbol')}</span></div>`).join('')}</div>` : '<p class="empty">No expenses yet.</p>'}`;
+}
+
+function expensesTab(snap, calc, code) {
+  const f = S.filters, cats = [...new Set(snap.expenses.map(e => e.category_name))].sort();
+  let L = snap.expenses.slice().reverse();
+  if (f.cat) L = L.filter(e => e.category_name === f.cat);
+  if (f.payer) L = L.filter(e => (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
+  if (f.q) L = L.filter(e => (e.description + ' ' + e.reference + ' ' + e.notes).toLowerCase().includes(f.q.toLowerCase()));
+  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.cat || f.payer || f.q;
+  const nm = id => snap.members.find(m => m.id === id)?.name || '?';
+  return `<div class="row"><select class="inp grow" id="f-cat" style="margin:0"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select class="inp grow" id="f-payer" style="margin:0"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+    <input class="inp" id="f-q" placeholder="Search description, reference, notes" value="${esc(f.q)}" style="margin:8px 0">
+    ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
+    <p class="mut">${L.length} ${L.length === 1 ? 'entry' : 'entries'} · ${money(total, code)}</p>
+    <div class="list">${L.map(e => `<div class="item" data-exp="${e.id}" role="button" tabindex="0"><b>${esc(e.description || e.category_name)}<span class="chip">${esc(e.category_name)}</span>${e.receipt_count ? '<span class="chip">📎 ' + e.receipt_count + '</span>' : ''}</b><span class="amt">${money(e.converted_amount_minor, code, 'symbol')}</span>
+      <small>${dmy(e.date)} · ${e.paid_by_type === 'fund' ? 'Fund (' + e.payment_mode.toUpperCase() + ')' : 'paid by ' + esc(nm(e.paid_by_member_id))} · ${e.split_mode} · ${e.shares.length} of ${snap.members.length}${e.original_currency_code !== code ? ` · ${money(e.original_amount_minor, e.original_currency_code, 'code')} @ ${esc(e.exchange_rate)}` : ''}</small></div>`).join('') || '<p class="empty">No expenses yet. Tap “+ Expense”.</p>'}</div>`;
+}
+
+function advancesTab(snap, calc, code) {
+  const L = snap.advances.slice().reverse();
+  return `<div class="acts"><button class="btn pri big" data-act="add-adv">+ Add advance</button></div>
+    <p class="mut">Total ${money(calc.totals.advances, code)} from ${new Set(snap.advances.map(a => a.member_id)).size} of ${snap.members.length} members</p>
+    <div class="list">${L.map(a => `<div class="item" data-adv="${a.id}" role="button" tabindex="0"><b>${esc(a.member_name)}<span class="chip">${a.account_kind.toUpperCase()}</span></b><span class="amt">${money(a.amount_minor, code, 'symbol')}</span><small>${dmy(a.date)}${a.reference ? ' · ref ' + esc(a.reference) : ''}${a.note ? ' · ' + esc(a.note) : ''}</small></div>`).join('') || '<p class="empty">No advances yet.</p>'}</div>
+    <h2>Per member</h2><div class="list">${calc.members.map(m => `<div class="item"><span>${esc(m.name)}</span><span class="num">${money(m.advances, code)}</span></div>`).join('')}</div>`;
+}
+
+function membersTab(snap, calc, code) {
+  return `<div class="acts"><button class="btn pri" data-act="add-mem">+ Add member</button>${canPickContact ? '<button class="btn" data-act="mem-contacts">From contacts</button>' : ''}</div>
+    <div class="acts"><button class="btn" data-act="mem-wa">From WhatsApp group</button><button class="btn" data-act="mem-vcf">Contacts file (.vcf)</button><button class="btn ghost" data-act="mem-paste">Paste names</button></div>
+    <p class="hint">WhatsApp group: in WhatsApp open the group → ⋮ → More → Export chat → Without media, save the file, then choose it here.</p>
+    <p class="mut">${snap.members.length} members</p>
+    <div class="list">${snap.members.map(m => `<div class="item" data-mem="${m.id}" role="button" tabindex="0"><b>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b><span class="mut num">${esc(m.phone)}</span>${m.notes ? `<small>${esc(m.notes)}</small>` : ''}</div>`).join('')}</div>`;
+}
+
+function settleTab(snap, calc, code) {
+  const flags = new Map((snap.legacyFlags || []).map(f => [f.member_id, f]));
+  const others = calc.members.filter(m => !m.is_organiser), org = calc.members.find(m => m.is_organiser);
+  return `<div class="grid"><div><span class="lab">To collect</span><b class="neg">${money(calc.totals.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(calc.totals.refundable, code)}</b></div></div>
+    ${org ? `<p class="hint">Organiser ${esc(org.name)}: ${org.balance >= 0 ? 'the fund owes you' : 'you owe the fund'} ${money(Math.abs(org.balance), code)}. When everyone else is settled, this equals the cash in hand.</p>` : ''}
+    <div class="acts"><button class="btn" data-act="share-final">Share final settlement</button><button class="btn ghost" data-act="share-summary">Share trip summary</button></div>
+    <div class="list">${others.map(m => `<div class="card" style="margin:10px 0"><div class="row"><b class="grow" style="font-size:19px">${esc(m.name)}</b><span style="font-size:19px;font-weight:800">${balText(m.balance, code)}</span></div>
+      <div class="mut" style="font-size:14px">share ${money(m.share, code)} · advances ${money(m.advances, code)} · paid personally ${money(m.personal, code)} · paid to organiser ${money(m.paid_in, code)} · refunded ${money(m.refunds, code)}</div>
+      ${flags.has(m.id) ? `<p class="hint" style="margin:6px 0 0">Old app: ticked “settled” when the balance was ${money(flags.get(m.id).balance_minor, code)}. That was only a tick, not a payment — record the payment if it was made.</p>` : ''}
+      <div class="acts" style="margin-bottom:0"><button class="btn ${m.balance ? 'pri' : 'ghost'}" data-settle="${m.id}">${m.balance < 0 ? 'Record payment' : m.balance > 0 ? 'Record refund' : 'Record entry'}</button>
+      <button class="btn ghost" data-stmt="${m.id}">Statement</button>${m.balance < 0 ? `<button class="btn ghost" data-remind="${m.id}">Reminder</button>` : ''}</div></div>`).join('') || '<p class="empty">Add members first.</p>'}</div>
+    <h2>Settlement history</h2><div class="list">${snap.settlements.slice().reverse().map(s => { const rev = snap.settlements.some(x => x.reverses_id === s.id);
+      return `<div class="item"><b>${s.reverses_id ? 'Reversal · ' : ''}${esc(s.member_name)} ${s.direction === 'member_to_organiser' ? '→ organiser' : '← refund'}</b><span class="amt ${s.reverses_id ? 'neg' : ''}">${s.reverses_id ? '−' : ''}${money(s.amount_minor, code, 'symbol')}</span>
+      <small>${dmy(s.date)} · ${s.account_kind.toUpperCase()}${s.reference ? ' · ' + esc(s.reference) : ''}${s.note ? ' · ' + esc(s.note) : ''}${rev ? ' · <b>reversed</b>' : ''}${!s.reverses_id && !rev ? ` · <button class="btn ghost" style="min-height:40px;margin-top:6px" data-reverse="${s.id}">Reverse</button>` : ''}</small></div>`; }).join('') || '<p class="empty">No settlements recorded yet.</p>'}</div>`;
+}
+
+function reportsTab(snap, calc, code) {
+  return `<div class="acts"><button class="btn pri" data-act="pdf-all">PDF: all reports</button><button class="btn" data-act="csv-all">CSV: all reports</button></div>
+    <div class="list">${reportCatalog().map(([k, l]) => `<div class="item" data-report="${k}" role="button" tabindex="0"><b>${l}</b><span class="mut">›</span></div>`).join('')}
+    <div class="item" data-act="report-stmt" role="button" tabindex="0"><b>Individual member statement</b><span class="mut">›</span></div></div>
+    <h2>Exchange rates</h2><div class="acts"><button class="btn" data-act="add-rate">Save a rate</button></div><div id="rates"></div>`;
+}
+
+async function ratesList() {
+  const el = $('#rates'); if (!el) return;
+  const L = await S.store.listRates(S.tripId);
+  el.innerHTML = `<div class="list">${L.map(r => `<div class="item"><b>1 ${esc(r.from_code)} = ${esc(r.rate)} ${esc(r.to_code)}</b><span class="mut">${dmy(r.rate_date)}</span><small>${esc(r.source)}${r.note ? ' · ' + esc(r.note) : ''}</small></div>`).join('') || '<p class="empty">No rates saved. Rates entered with expenses appear here.</p>'}</div>`;
+}
+
+// ------------------------------------------------------------------ reports
+let fontCache = null;
+async function fonts() {
+  if (fontCache) return fontCache;
+  const bin = async u => { const b = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return s; };
+  try { fontCache = { regular: await bin('fonts/DejaVuSans.ttf'), bold: await bin('fonts/DejaVuSans-Bold.ttf') }; } catch { fontCache = null; }
+  return fontCache;
+}
+const fileBase = t => (t.name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim().replace(/\s+/g, ' ') || 'Trip');
+
+function reportTable(r) {
+  const cell = (c, v) => (c.money ? (v === '' || v === undefined ? '' : money(v, r.cur.code, 'symbol')) : esc(v ?? ''));
+  return `<div class="scroll"><table><thead><tr>${r.columns.map(c => `<th${c.money || c.align ? ' class="num"' : ''}>${esc(c.label)}</th>`).join('')}</tr></thead>
+    <tbody>${r.rows.map(row => `<tr>${r.columns.map(c => `<td${c.money || c.align ? ' class="num"' : ''}>${cell(c, row[c.key])}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${r.columns.length}" class="mut">No entries.</td></tr>`}</tbody>
+    ${r.total ? `<tfoot><tr>${r.columns.map(c => `<td${c.money || c.align ? ' class="num"' : ''}>${cell(c, r.total[c.key])}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
+    ${(r.notes || []).map(n => `<p class="hint" style="margin:8px 0">${esc(n)}</p>`).join('')}${(r.sections || []).map(s => `<h2>${esc(s.title)}</h2>${reportTable(s)}`).join('')}`;
+}
+
+async function openReport(kind, opts = {}) {
+  const { snap, calc } = await S.store.compute(S.tripId);
+  const r = buildReport(kind, snap, calc, opts), name = `${fileBase(snap.trip)} - ${r.title.replace(/[^\p{L}\p{N} _.-]/gu, '')}`;
+  const texts = shareTexts(snap, calc);
+  sheet({ title: r.title, body: reportTable(r), actions: [
+    { label: 'PDF', onClick: async () => { await shareFile(name + '.pdf', await toPDF(r, await fonts()), 'application/pdf'); } },
+    { label: 'CSV', onClick: async () => { await shareFile(name + '.csv', toCSV(r), 'text/csv'); } },
+    ...(kind === 'statement' ? [{ label: 'Share text', cls: 'pri', onClick: async () => { const x = await shareText(r.title, texts.statement(opts.memberId)); if (x === 'copied') toast('Copied'); } }] : [])
+  ] });
+}
+
+async function pickMember(title) {
+  const ms = (await S.store.listMembers(S.tripId));
+  return new Promise(res => { let c = null; const h = sheet({ title, body: `<div class="list">${ms.map(m => `<div class="item" data-m="${m.id}" role="button"><b>${esc(m.name)}</b><span class="mut">›</span></div>`).join('')}</div>`,
+    onMount(el) { el.addEventListener('click', e => { const it = e.target.closest('[data-m]'); if (it) { c = it.dataset.m; h.close(); } }); }, onClose: () => res(c) }); });
+}
+
+// ------------------------------------------------------------------ settings
+async function settingsView() {
+  const v = await appVersion(), st = await S.store.stats();
+  return `${await renderBackupScreen()}
+    <h2>Display</h2><div class="card">
+      <label class="f">Money format<select id="pref-style">${[['symbol_code', '₹1,500.00 INR'], ['symbol', '₹1,500.00'], ['code', 'INR 1,500.00']].map(([k, l]) => `<option value="${k}"${S.prefs.style === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Number grouping<select id="pref-locale">${[['en-IN', '1,23,456.78 (Indian)'], ['en-US', '123,456.78 (International)'], ['de-DE', '123.456,78 (European)']].map(([k, l]) => `<option value="${k}"${S.prefs.locale === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <h2>About</h2><div class="card"><p style="margin-top:0">Trip Splitter ${esc(v.version)}${v.build ? ' (build ' + esc(v.build) + ')' : ''}<br>Database schema ${st.schema_version} · ${st.counts.trips} trips · ${st.counts.expenses} expenses · ${st.counts.receipts} receipts<br>
+      Currencies: ${CURRENCIES.length} (${esc(CURRENCY_SOURCE)})</p>
+      <p class="hint" style="margin:0">Works fully offline. No account, no ads, no internet access. Your data stays on this phone and in the backups you make.</p></div>`;
+}
+
+// ------------------------------------------------------------------ events
+async function quickExpense() {
+  if (S.view === 'trip') return expenseForm(S.tripId);
+  const trips = (await S.store.listTrips()).filter(t => t.status === 'active');
+  if (!trips.length) { if (await confirmDlg('There is no active trip. Create one now?', { ok: 'New trip' })) tripForm(); return; }
+  if (trips.length === 1) return expenseForm(trips[0].id);
+  const id = await new Promise(res => { let c = null; const h = sheet({ title: 'Expense for which trip?', body: `<div class="list">${trips.map(t => `<div class="item" data-t="${t.id}" role="button"><b>${esc(t.name)}</b><span class="mut">${esc(t.base_currency_code)}</span></div>`).join('')}</div>`,
+    onMount(el) { el.addEventListener('click', e => { const it = e.target.closest('[data-t]'); if (it) { c = it.dataset.t; h.close(); } }); }, onClose: () => res(c) }); });
+  if (id) expenseForm(id);
+}
+
+const acts = {
+  home: () => { S.view = 'home'; S.tripId = null; render(); },
+  settings: () => { S.view = 'settings'; render(); }, 'go-settings': () => { S.view = 'settings'; render(); },
+  'new-trip': () => tripForm(), 'edit-trip': () => tripForm(S.tripId), 'quick-exp': quickExpense,
+  'add-adv': () => advanceForm(S.tripId), 'add-mem': () => memberForm(S.tripId), 'mem-contacts': () => addFromContacts(S.tripId),
+  'mem-wa': () => importPeopleFile(S.tripId, 'wa'), 'mem-vcf': () => importPeopleFile(S.tripId, 'vcf'), 'mem-paste': () => pastePeople(S.tripId),
+  'clear-f': () => { S.filters = { cat: '', payer: '', q: '' }; render(); },
+  'share-final': async () => { const { snap, calc } = await S.store.compute(S.tripId); if ((await shareText('Final settlement', shareTexts(snap, calc).final())) === 'copied') toast('Copied'); },
+  'share-summary': async () => { const { snap, calc } = await S.store.compute(S.tripId); if ((await shareText('Trip summary', shareTexts(snap, calc).summary())) === 'copied') toast('Copied'); },
+  'report-stmt': async () => { const m = await pickMember('Statement for'); if (m) openReport('statement', { memberId: m }); },
+  'pdf-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); toast('Making PDF…'); const all = reportCatalog().map(([k]) => buildReport(k, snap, calc)); await shareFile(`${fileBase(snap.trip)} - reports.pdf`, await toPDF(all, await fonts()), 'application/pdf'); },
+  'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
+  'add-rate': () => rateForm(S.tripId)
+};
+
+document.addEventListener('click', async e => {
+  if (e.target.closest('.sheet,.dlg,.viewer')) return; // handled by overlays
+  const t = e.target.closest('[data-act],[data-open],[data-tab],[data-exp],[data-adv],[data-mem],[data-settle],[data-stmt],[data-remind],[data-reverse],[data-report]');
+  if (!t) return;
+  try {
+    const d = t.dataset;
+    if (d.act) { if (acts[d.act]) await acts[d.act](); else if (d.act.startsWith('bk-') || d.act === 'legacy-file') await backupAction(d.act); }
+    else if (d.open) { S.view = 'trip'; S.tripId = d.open; S.tab = 'summary'; S.filters = { cat: '', payer: '', q: '' }; await render(); main().scrollTop = 0; }
+    else if (d.tab) { S.tab = d.tab; S.filters = { cat: '', payer: '', q: '' }; await render(); main().scrollTop = 0; if (d.tab === 'reports') ratesList(); }
+    else if (d.exp) await expenseForm(S.tripId, d.exp);
+    else if (d.adv) await advanceForm(S.tripId, d.adv);
+    else if (d.mem) await memberForm(S.tripId, d.mem);
+    else if (d.settle) await settlementForm(S.tripId, d.settle);
+    else if (d.stmt) await openReport('statement', { memberId: d.stmt });
+    else if (d.report) await openReport(d.report);
+    else if (d.remind) { const { snap, calc } = await S.store.compute(S.tripId); if ((await shareText('Payment reminder', shareTexts(snap, calc).reminder(d.remind))) === 'copied') toast('Copied'); }
+    else if (d.reverse) {
+      const s = S.last.snap.settlements.find(x => x.id === d.reverse);
+      if (await confirmDlg(`Reverse the ${money(s.amount_minor, S.last.snap.trip.base_currency_code)} entry for ${s.member_name} on ${dmy(s.date)}? A reversing entry is added; the original stays in the history.`, { ok: 'Reverse', danger: true })) { await S.store.reverseSettlement(s.id, { note: 'Reversed: entered by mistake' }); await render(); toast('Entry reversed'); }
+    }
+  } catch (ex) { console.error(ex); await alertDlg(ex.message || String(ex), 'Could not complete'); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('.item[tabindex]')) e.target.click(); });
+document.addEventListener('change', async e => {
+  const id = e.target.id;
+  if (id === 'f-cat') { S.filters.cat = e.target.value; render(); } else if (id === 'f-payer') { S.filters.payer = e.target.value; render(); }
+  else if (['bk-en', 'bk-hour', 'bk-keep'].includes(id)) await saveAutoSettings().catch(ex => alertDlg(ex.message));
+  else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
+});
+let qTimer; document.addEventListener('input', e => { if (e.target.id === 'f-q') { clearTimeout(qTimer); qTimer = setTimeout(async () => { S.filters.q = e.target.value; const pos = e.target.selectionStart; await render(); const q = $('#f-q'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 350); } });
+
+// Android back button: close the top sheet, then go up a level, then leave the app.
+App.addListener?.('backButton', async () => {
+  if (closeTop()) return;
+  if (S.view === 'trip' || S.view === 'settings') { acts.home(); return; }
+  App.minimizeApp?.();
+});
+
+// ------------------------------------------------------------------ start
+async function boot() {
+  try {
+    await S.openDb();
+    S.prefs = { ...S.prefs, ...(await S.store.getSetting('prefs', {})) };
+    await render();
+    if (isNative) { await backupSettings(); await syncBackupLog().catch(() => {}); }
+    await checkLegacyStorage().catch(e => console.warn(e));
+  } catch (e) {
+    console.error(e);
+    main().innerHTML = `<div class="warn"><b>The database could not be opened.</b><br>${esc(e.message || e)}</div>
+      <p>Your data has not been deleted. You can try again, or restore your latest backup.</p>
+      <div class="acts"><button class="btn pri" id="retry">Try again</button>${isNative ? '<button class="btn" id="rescue">Restore from backup file</button>' : ''}</div>`;
+    $('#retry').onclick = () => location.reload();
+    const r = $('#rescue'); if (r) r.onclick = async () => {
+      try {
+        const p = await TripNative.pickBackupFile({ maxSchema: SCHEMA_VERSION });
+        if (!p.valid) { alertDlg((p.errors || []).join('\n'), 'Backup not usable'); return; }
+        if (!(await confirmDlg('Restore this backup? The current (damaged) data is kept as a safety copy if it can be read.', { ok: 'Restore', danger: true }))) return;
+        await S.closeDb(); await TripNative.restoreBackup({ token: p.token, maxSchema: SCHEMA_VERSION }); location.reload();
+      } catch (ex) { alertDlg(ex.message || String(ex)); }
+    };
+  }
+}
+boot();
