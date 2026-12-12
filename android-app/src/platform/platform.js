@@ -47,6 +47,9 @@ export async function shareFile(name, data, mime) {
   return 'downloaded';
 }
 
+/** Read a text file the native layer copied into the app cache. */
+export async function readNativeText(path) { const r = await Filesystem.readFile({ path: 'file://' + path, encoding: 'utf8' }); return r.data; }
+
 export async function shareNativePath(path, title) {
   if (!isNative) return 'unsupported';
   await Share.share({ title, files: ['file://' + path], dialogTitle: title });
@@ -89,7 +92,9 @@ export async function shareReceipt(fileName) {
 /** Let the user pick a file through the system picker. Resolves to a File or null. */
 export function pickFile(accept) {
   return new Promise(resolve => {
-    const i = document.createElement('input'); i.type = 'file'; if (accept) i.accept = accept; i.style.display = 'none';
+    const i = document.createElement('input'); i.type = 'file';
+    // Android WebViews often grey out files for extension filters like ".json", so only image filters are passed on.
+    if (accept && (!isNative || /^image\//.test(accept))) i.accept = accept; i.style.display = 'none';
     i.onchange = () => { resolve(i.files?.[0] || null); i.remove(); };
     i.addEventListener('cancel', () => { resolve(null); i.remove(); });
     document.body.appendChild(i); i.click();

@@ -99,7 +99,6 @@ public class TripNativePlugin extends Plugin {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
-        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
         startActivityForResult(call, i, "onBackupPicked");
     }
 
@@ -116,6 +115,10 @@ public class TripNativePlugin extends Plugin {
                     if (in == null) throw new Exception("Could not open the file.");
                     BackupEngine.pipe(in, out);
                 }
+                // Not a ZIP (e.g. a JSON or HTML file from the old app): hand the file back to the app to read.
+                boolean zip;
+                try (InputStream h = new java.io.FileInputStream(dest)) { zip = h.read() == 'P' && h.read() == 'K'; }
+                if (!zip) { JSObject o = new JSObject(); o.put("notZip", true); o.put("path", dest.getAbsolutePath()); call.resolve(o); return; }
                 JSONObject r = eng().inspectZip(dest, maxSchema);
                 r.put("token", dest.getAbsolutePath());
                 call.resolve(js(r));

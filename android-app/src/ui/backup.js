@@ -1,7 +1,7 @@
 // Backup & restore screens (manual ZIP backup, restore with preview, daily automatic backup, legacy import).
 import { S, money, dmy } from './ctx.js';
 import { esc, $, sheet, confirmDlg, alertDlg, toast } from './ui.js';
-import { isNative, TripNative, shareNativePath, pickFile, shareFile } from '../platform/platform.js';
+import { isNative, TripNative, shareNativePath, pickFile, shareFile, readNativeText } from '../platform/platform.js';
 import { extractLegacy, importLegacy, LEGACY_KEY } from '../core/legacy.js';
 import { SCHEMA_VERSION } from '../db/schema.js';
 
@@ -32,7 +32,7 @@ export async function renderBackupScreen() {
       <div class="lab">Last successful backup</div><div style="font-size:22px;font-weight:800">${when(s.lastOkAt)}</div>
       ${s.lastErrorAt && (!s.lastOkAt || s.lastErrorAt > s.lastOkAt) ? `<p class="warn">Last attempt failed (${when(s.lastErrorAt)}): ${esc(s.lastError)}</p>` : ''}
       <div class="acts"><button class="btn pri" data-act="bk-now">Back up now</button><button class="btn" data-act="bk-share">Back up and share</button></div>
-      <div class="acts"><button class="btn" data-act="bk-restore">Restore from backup file</button><button class="btn ghost" data-act="bk-private">Backups in app storage</button></div>
+      <div class="acts"><button class="btn" data-act="bk-restore">Restore from file (ZIP, JSON or HTML)</button><button class="btn ghost" data-act="bk-private">Backups in app storage</button></div>
     </div>
     <h2>Daily automatic backup</h2>
     <div class="card">
@@ -64,7 +64,10 @@ export async function backupAction(act) {
   if (act === 'bk-restore' || act === 'bk-private') {
     if (!isNative) { await alertDlg('Restore works in the Android app.'); return; }
     let preview;
-    if (act === 'bk-restore') { try { preview = await TripNative.pickBackupFile({ maxSchema: SCHEMA_VERSION }); } catch (e) { if (/cancel/i.test(e.message || e.code || '')) return; throw e; } }
+    if (act === 'bk-restore') {
+      try { preview = await TripNative.pickBackupFile({ maxSchema: SCHEMA_VERSION }); } catch (e) { if (/cancel/i.test(e.message || e.code || '')) return; throw e; }
+      if (preview.notZip) return importFromText(await readNativeText(preview.path), 'backup file');
+    }
     else {
       const { files } = await TripNative.listPrivateBackups();
       if (!files.length) { await alertDlg('There are no backups in app storage yet.'); return; }
@@ -116,9 +119,16 @@ function restorePreview(p) {
 async function legacyFromFile() {
   const f = await pickFile('.html,.htm,.json,text/html,application/json');
   if (!f) return;
-  const data = extractLegacy(await f.text());
-  if (!data) { await alertDlg('No trip data was found in that file. In the old app use "Save to phone" or "Backup", then choose that file.'); return; }
-  return runLegacy(data, f.name);
+  return importFromText(await f.text(), f.name);
+}
+
+/** JSON or HTML from the old app -> legacy import; anything else gets a clear message. */
+async function importFromText(text, source) {
+  const data = extractLegacy(text);
+  if (data) return runLegacy(data, source);
+  let fmt = ''; try { fmt = JSON.parse(text)?.format || ''; } catch { /* not JSON */ }
+  if (fmt === 'tripsplitter-db-json') { await alertDlg('This is a data export from the browser preview, not a phone backup. Use a backup ZIP made with "Back up now" in this app.'); return; }
+  await alertDlg('No trip data was found in that file.\n\nChoose either a Trip Splitter backup ZIP (made with "Back up now"), or a file from the old app made with "Save to phone" (.html) or "Backup" (.json).', 'Cannot read this file');
 }
 
 export async function runLegacy(data, source) {
