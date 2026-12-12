@@ -1,7 +1,8 @@
 // Trip Splitter — app shell, screens and navigation.
 import { S, money, dmy } from './ui/ctx.js';
 import { esc, $, $$, toast, confirmDlg, alertDlg, closeTop, overlays, sheet } from './ui/ui.js';
-import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget, initPhotos, photoUrl } from './platform/platform.js';
+import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget, initPhotos, photoUrl, speak } from './platform/platform.js';
+import { whoShouldPayText, memberText } from './core/speech.js';
 import { Store } from './db/store.js';
 import { SCHEMA_VERSION } from './db/schema.js';
 import { CURRENCY_SOURCE, getCurrency, CURRENCIES, curOf } from './core/currency.js';
@@ -152,7 +153,7 @@ function settleTab(snap, calc, code) {
   const others = calc.members.filter(m => !m.is_organiser), org = calc.members.find(m => m.is_organiser);
   return `<div class="grid"><div><span class="lab">To collect</span><b class="neg">${money(calc.totals.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(calc.totals.refundable, code)}</b></div></div>
     ${org ? `<p class="hint">Organiser ${esc(org.name)}: ${org.balance >= 0 ? 'the fund owes you' : 'you owe the fund'} ${money(Math.abs(org.balance), code)}. When everyone else is settled, this equals the cash in hand.</p>` : ''}
-    <div class="acts"><button class="btn" data-act="share-final">Share final settlement</button><button class="btn ghost" data-act="share-summary">Share trip summary</button></div>
+    <div class="acts"><button class="btn pri" data-speak="${snap.trip.id}">🔊 Who should pay?</button><button class="btn" data-act="share-final">Share final settlement</button><button class="btn ghost" data-act="share-summary">Share trip summary</button></div>
     <div class="list">${others.map(m => `<div class="card" style="margin:10px 0"><div class="row"><b class="grow" style="font-size:19px">${esc(m.name)}</b><span style="font-size:19px;font-weight:800">${balText(m.balance, code)}</span></div>
       <div class="mut" style="font-size:14px">share ${money(m.share, code)} · advances ${money(m.advances, code)} · paid personally ${money(m.personal, code)} · paid to organiser ${money(m.paid_in, code)} · refunded ${money(m.refunds, code)}</div>
       ${flags.has(m.id) ? `<p class="hint" style="margin:6px 0 0">Old app: ticked “settled” when the balance was ${money(flags.get(m.id).balance_minor, code)}. That was only a tick, not a payment — record the payment if it was made.</p>` : ''}
@@ -264,6 +265,7 @@ async function memberSheet(tripId, memberId) {
       <h2>Statement</h2><div class="stl">${st.lines.map(l => `<div class="stx"><div><div class="txt" style="font-size:16px">${esc(l.text)}</div><div class="txd">${dmy(l.date)}${l.ref ? ' · ' + esc(l.ref) : ''}</div></div>
         <div class="num"><div style="font-weight:800" class="${l.credit ? 'pos' : 'neg'}">${l.credit ? '+' + money(l.credit, code, 'symbol', true) : '−' + money(l.debit, code, 'symbol', true)}</div><div class="txd">bal ${money(l.balance, code, 'symbol', true)}</div></div></div>`).join('') || '<p class="empty">No entries yet.</p>'}</div>`,
     actions: [
+      { label: '🔊', onClick: async () => { await sayText(memberText(m, code, S.prefs.speechLang || 'en')); } },
       { label: 'Share', onClick: async () => { if ((await shareText('Statement', shareTexts(snap, calc).statement(memberId))) === 'copied') toast('Copied'); } },
       { label: 'PDF', onClick: async () => { const r = buildReport('statement', snap, calc, { memberId }); await shareFile(`${fileBase(snap.trip)} - ${m.name} statement.pdf`, await toPDF(r, await fonts()), 'application/pdf'); } },
       ...(!m.is_organiser ? [{ label: m.balance < 0 ? 'Record payment' : m.balance > 0 ? 'Record refund' : 'Settle', cls: 'pri', onClick: async h => { h.close(); S.tripId = S.tripId || tripId; await settlementForm(tripId, memberId); } }] : [])
@@ -329,6 +331,20 @@ function handleLink(url) {
   if (url.includes('quick-expense')) openQuickAdd();
 }
 
+// ------------------------------------------------------------------ speak "who should pay"
+async function sayText(text) {
+  const lang = S.prefs.speechLang || 'en';
+  const r = await speak(text, lang);
+  if (r === 'no-voice') {
+    if (lang === 'ml') { await alertDlg('No Malayalam voice is installed on this phone.\n\nOpen phone Settings → search “Text-to-speech” → Preferred engine (Speech Services by Google) → ⚙ → Install voice data → Malayalam. Until then English is used.', 'Malayalam voice missing'); await speak(text.replace(/[^\x00-\x7F]+/g, ' '), 'en'); }
+    else toast('Speech is not available on this device');
+  }
+}
+async function speakTrip(tripId) {
+  const { snap, calc } = await S.store.compute(tripId);
+  await sayText(whoShouldPayText(snap.trip.name, calc.members, calc.totals, snap.trip.base_currency_code, S.prefs.speechLang || 'en'));
+}
+
 // ------------------------------------------------------------------ settings
 async function settingsView() {
   const v = await appVersion(), st = await S.store.stats();
@@ -337,6 +353,8 @@ async function settingsView() {
       <label class="f">Money format<select id="pref-style">${[['symbol_code', '₹1,500.00 INR'], ['symbol', '₹1,500.00'], ['code', 'INR 1,500.00']].map(([k, l]) => `<option value="${k}"${S.prefs.style === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="chk"><input type="checkbox" id="pref-tips"${S.prefs.tipsOff ? '' : ' checked'}> Show tips on screens</label>
       <div class="acts"><button class="btn ghost" data-act="tips-reset">Show all tips again</button></div>
+      <label class="f">Spoken language (🔊 Who should pay?)<select id="pref-speech"><option value="en"${(S.prefs.speechLang || 'en') === 'en' ? ' selected' : ''}>English</option><option value="ml"${S.prefs.speechLang === 'ml' ? ' selected' : ''}>മലയാളം (Malayalam)</option></select></label>
+      <div class="acts"><button class="btn ghost" data-act="test-voice">Test voice</button></div>
       <label class="f">Number grouping<select id="pref-locale">${[['en-IN', '1,23,456.78 (Indian)'], ['en-US', '123,456.78 (International)'], ['de-DE', '123.456,78 (European)']].map(([k, l]) => `<option value="${k}"${S.prefs.locale === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
     <h2>About</h2><div class="card"><p style="margin-top:0">Trip Splitter ${esc(v.version)}${v.build ? ' (build ' + esc(v.build) + ')' : ''}<br>Database schema ${st.schema_version} · ${st.counts.trips} trips · ${st.counts.expenses} expenses · ${st.counts.receipts} receipts<br>
       Currencies: ${CURRENCIES.length} (${esc(CURRENCY_SOURCE)})</p>
@@ -368,6 +386,7 @@ const acts = {
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
   'add-rate': () => rateForm(S.tripId),
   help: () => tipsSheet(screenKey()),
+  'test-voice': () => sayText((S.prefs.speechLang || 'en') === 'ml' ? 'നമസ്കാരം. ട്രിപ്പ് സ്പ്ലിറ്റർ മലയാളത്തിൽ സംസാരിക്കും.' : 'Hello. Trip Splitter will read out who should pay.'),
   'toggle-archived': () => { S.showArchived = !S.showArchived; render(); },
   recurring: () => recurringSheet(),
   'tips-reset': async () => { S.prefs = { ...S.prefs, tipsSeen: [], tipsOff: false }; await S.store.setSetting('prefs', S.prefs); await render(); toast('Tips will show again'); }
@@ -375,10 +394,11 @@ const acts = {
 
 document.addEventListener('click', async e => {
   if (e.target.closest('.sheet,.dlg,.viewer')) return; // handled by overlays
-  const t = e.target.closest('[data-tipok],[data-tipmore],[data-bview],[data-brearrange],[data-htrip],[data-mstate],[data-act],[data-open],[data-tab],[data-exp],[data-adv],[data-mem],[data-settle],[data-stmt],[data-remind],[data-reverse],[data-report]');
+  const t = e.target.closest('[data-speak],[data-tipok],[data-tipmore],[data-bview],[data-brearrange],[data-htrip],[data-mstate],[data-act],[data-open],[data-tab],[data-exp],[data-adv],[data-mem],[data-settle],[data-stmt],[data-remind],[data-reverse],[data-report]');
   if (!t) return;
   try {
     const d = t.dataset;
+    if (d.speak) { await speakTrip(d.speak); return; }
     if (d.tipok) { S.prefs = { ...S.prefs, tipsSeen: [...new Set([...(S.prefs.tipsSeen || []), d.tipok])] }; await S.store.setSetting('prefs', S.prefs); await render(); return; }
     if (d.tipmore) { tipsSheet(d.tipmore); return; }
     if (d.bview) { S.prefs = { ...S.prefs, balanceView: d.bview }; await S.store.setSetting('prefs', S.prefs); await render(); return; }
@@ -406,6 +426,7 @@ document.addEventListener('change', async e => {
   const id = e.target.id;
   if (id === 'f-cat') { S.filters.cat = e.target.value; render(); } else if (id === 'f-payer') { S.filters.payer = e.target.value; render(); }
   else if (['bk-en', 'bk-hour', 'bk-keep'].includes(id)) await saveAutoSettings().catch(ex => alertDlg(ex.message));
+  else if (id === 'pref-speech') { S.prefs = { ...S.prefs, speechLang: e.target.value }; await S.store.setSetting('prefs', S.prefs); toast(e.target.value === 'ml' ? 'Malayalam voice selected' : 'English voice selected'); }
   else if (id === 'pref-tips') { S.prefs = { ...S.prefs, tipsOff: !e.target.checked }; await S.store.setSetting('prefs', S.prefs); toast(e.target.checked ? 'Tips on' : 'Tips off'); }
   else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { ...S.prefs, style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
 });

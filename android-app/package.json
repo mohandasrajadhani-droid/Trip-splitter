@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@capacitor-community/sqlite": "8.1.1",
+    "@capacitor-community/text-to-speech": "^8.0.2",
     "@capacitor/android": "8.7.1",
     "@capacitor/app": "8.1.2",
     "@capacitor/camera": "8.2.8",

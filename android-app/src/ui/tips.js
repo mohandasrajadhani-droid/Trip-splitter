@@ -105,6 +105,11 @@ export const TIPS = {
     short: 'When everyone is settled, open the trip → ✎ Edit trip → Status → Archived. Archived trips are hidden from the home screen so it stays tidy; tap “Show archived trips” to see them again.',
     more: ['Archived trips keep all their data, reports and statements.', 'Use “Completed” for a finished trip you still want on the home screen.', 'Recurring expenses stop adding to completed or archived trips.']
   },
+  voice: {
+    title: 'Hear who should pay',
+    short: 'Tap 🔊 above the bubbles (or “Who should pay?” on the Settle tab) and the phone reads out who pays next, who gets money back and the cash in hand. Works offline.',
+    more: ['Choose English or Malayalam in Settings → Display → Spoken language.', 'Malayalam needs the Malayalam voice installed in the phone’s Text-to-speech settings; the app tells you if it is missing.', 'In a member’s statement, 🔊 reads just that person’s balance.']
+  },
   currency: {
     title: 'Spend in another currency',
     short: 'Each trip has one main currency. For a bill in another currency, tap the currency button next to the amount, type the exchange rate and confirm it. The original amount and rate are kept; balances use the trip currency.',

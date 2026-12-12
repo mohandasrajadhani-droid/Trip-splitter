@@ -44,6 +44,7 @@ export function bubblePanel(tripId, code, members, opts = {}) {
     ${opts.header || ''}
     <div class="bhead"><span class="blab">Balances</span>
       <div class="bseg" role="group" aria-label="Balance view"><button data-bview="bubbles" aria-pressed="${view === 'bubbles'}">Bubbles</button><button data-bview="list" aria-pressed="${view === 'list'}">List</button></div>
+      <button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay" title="Say who should pay">🔊</button>
       ${view === 'bubbles' ? `<button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles" title="Rearrange">⟳</button>` : ''}</div>
     ${view === 'bubbles'
       ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>

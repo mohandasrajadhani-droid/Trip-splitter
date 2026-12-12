@@ -5,6 +5,7 @@ import { Share } from '@capacitor/share';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { App } from '@capacitor/app';
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { nativeDriver, sqljsDriver } from '../db/drivers.js';
 
 export const isNative = Capacitor.isNativePlatform();
@@ -151,3 +152,18 @@ export async function deletePhotoFiles(names) {
   if (!isNative) return;
   for (const n of names || []) if (n) { try { await Filesystem.deleteFile({ path: `${PHOTO_DIR}/${n}`, directory: Directory.Data }); } catch { /* gone */ } }
 }
+
+// ---------- speech (offline text-to-speech) ----------
+/** Speak text in 'en' or 'ml'. Returns 'ok', or 'no-voice' when the phone has no voice for that language. */
+export async function speak(text, lang = 'en') {
+  const tag = lang === 'ml' ? 'ml-IN' : 'en-IN';
+  if (isNative) {
+    try { await TextToSpeech.stop(); } catch { /* idle */ }
+    if (lang === 'ml') { try { const r = await TextToSpeech.isLanguageSupported({ lang: tag }); if (!r?.supported) return 'no-voice'; } catch { /* unknown: try anyway */ } }
+    await TextToSpeech.speak({ text, lang: tag, rate: 0.95, pitch: 1, volume: 1, queueStrategy: 0 });
+    return 'ok';
+  }
+  if (!('speechSynthesis' in window)) return 'no-voice';
+  speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = tag; u.rate = 0.95; speechSynthesis.speak(u); return 'ok';
+}
+export async function stopSpeaking() { try { if (isNative) await TextToSpeech.stop(); else speechSynthesis.cancel(); } catch { /* idle */ } }
