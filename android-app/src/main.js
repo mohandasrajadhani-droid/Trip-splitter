@@ -69,18 +69,20 @@ async function homeView() {
   const groups = d.byCurrency.map(g => `<div class="card"><div><b style="font-size:18px">${esc(g.currency)} trips</b><div class="mut" style="font-size:14px">${g.trips} trip${g.trips > 1 ? 's' : ''} · ${g.active} active · ${g.members} participants</div></div>
     <div class="grid"><div><span class="lab">Advances</span><b>${money(g.advances, g.currency)}</b></div><div><span class="lab">Expenses</span><b>${money(g.expenses, g.currency)}</b></div>
     <div><span class="lab">To collect</span><b class="neg">${money(g.outstanding, g.currency)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(g.refundable, g.currency)}</b></div></div></div>`).join('');
-  const pick = d.trips.find(t => t.id === S.homeTrip) || d.trips.find(t => t.status === 'active') || d.trips[0];
+  const visible = d.trips.filter(t => S.showArchived || t.status !== 'archived');
+  const pick = visible.find(t => t.id === S.homeTrip) || visible.find(t => t.status === 'active') || visible[0] || d.trips[0];
   S.homeTrip = pick.id;
   const { calc: pc, snap: ps } = await S.store.compute(pick.id);
-  const chips = `<div class="tchips" role="tablist">${d.trips.map(t => `<button role="tab" data-htrip="${t.id}" aria-selected="${t.id === pick.id}">${esc(t.name)}</button>`).join('')}<button data-act="new-trip" aria-label="New trip">＋</button></div>`;
+  const chips = `<div class="tchips" role="tablist">${(visible.length ? visible : d.trips).map(t => `<button role="tab" data-htrip="${t.id}" aria-selected="${t.id === pick.id}">${esc(t.name)}</button>`).join('')}<button data-act="new-trip" aria-label="New trip">＋</button></div>`;
   const panel = bubblePanel(pick.id, pick.base_currency_code, withPhotos(pc.members, ps.members), { header: chips });
   return `${panel}<div class="acts" style="margin-top:0"><button class="btn pri" data-open="${pick.id}">Open trip</button><button class="btn" data-open="${pick.id}" data-go="settle">Settle up</button></div>
     <div class="row" style="margin-bottom:6px"><span class="lab grow">${d.totalTrips} trip${d.totalTrips > 1 ? 's' : ''} · ${d.activeTrips} active</span><button class="btn" data-act="new-trip">New trip</button></div>
     ${d.byCurrency.length > 1 ? '<p class="hint" style="margin:4px 0 10px">Totals are kept separate for each currency.</p>' : ''}${groups}
     <h2>Trips</h2><p class="hint" style="margin:-4px 0 8px">Tap a trip to see its summary, members, advances, expenses, settlements and reports.</p>
-    ${d.trips.map(t => `<div class="card"><div class="item" data-open="${t.id}" role="button" tabindex="0" style="border:0;padding:0 0 8px"><b>${esc(t.name)}${chip(t.status)}</b><span class="num" style="font-size:26px;font-weight:800">›</span>
+    ${d.trips.filter(t => S.showArchived || t.status !== 'archived').map(t => `<div class="card"><div class="item" data-open="${t.id}" role="button" tabindex="0" style="border:0;padding:0 0 8px"><b>${esc(t.name)}${chip(t.status)}</b><span class="num" style="font-size:26px;font-weight:800">›</span>
       <small>${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} member${t.member_count === 1 ? "" : "s"} · ${t.expense_count} expense${t.expense_count === 1 ? "" : "s"}</small></div>
       <div class="acts" style="margin:0"><button class="btn pri" data-open="${t.id}" data-go="summary">Open trip</button><button class="btn" data-open="${t.id}" data-go="advances">Advance</button><button class="btn" data-open="${t.id}" data-go="members">Members</button><button class="btn" data-open="${t.id}" data-go="settle">Settle</button></div></div>`).join('')}
+    ${d.trips.some(t => t.status === 'archived') ? `<div class="acts"><button class="btn ghost" data-act="toggle-archived">${S.showArchived ? 'Hide archived trips' : `Show archived trips (${d.trips.filter(t => t.status === 'archived').length})`}</button></div>` : ''}
     <h2>Recent transactions</h2><div class="list">${d.recent.map(r => `<div class="item" data-open="${r.trip.id}"><span>${esc(r.text)}</span><span class="amt ${r.kind === 'expense' ? '' : 'pos'}">${money(r.amount, r.trip.base_currency_code, 'symbol')}</span><small>${dmy(r.date)} · ${esc(r.trip.name)} · ${r.kind}</small></div>`).join('') || '<p class="empty">Nothing recorded yet.</p>'}</div>`;
 }
 
@@ -366,6 +368,7 @@ const acts = {
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
   'add-rate': () => rateForm(S.tripId),
   help: () => tipsSheet(screenKey()),
+  'toggle-archived': () => { S.showArchived = !S.showArchived; render(); },
   recurring: () => recurringSheet(),
   'tips-reset': async () => { S.prefs = { ...S.prefs, tipsSeen: [], tipsOff: false }; await S.store.setSetting('prefs', S.prefs); await render(); toast('Tips will show again'); }
 };
