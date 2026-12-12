@@ -9,7 +9,7 @@ const MODE = { cash: 'Cash', upi: 'UPI', bank: 'Bank', card: 'Card', other: 'Oth
 
 export function reportCatalog() {
   return [
-    ['summary', 'Trip summary'], ['daily', 'Daily expenses'], ['category', 'Category-wise expenses'], ['members', 'Member-wise expenses'],
+    ['summary', 'Trip summary'], ['daily', 'Daily expenses'], ['members', 'Member-wise expenses'],
     ['advances', 'Advance collection'], ['settlements', 'Settlement report'], ['outstanding', 'Outstanding report'], ['fund', 'Fund reconciliation'], ['expenses', 'Expense register']
   ];
 }
@@ -56,9 +56,9 @@ export function buildReport(kind, snap, calc, opts = {}) {
       total: { acct: 'Total', in: calc.accounts.reduce((x, a) => x + a.in, 0), out: calc.accounts.reduce((x, a) => x + a.out, 0), balance: calc.totals.cash },
       notes: [`Advances ${formatMoney(calc.totals.advances, cur)} + received ${formatMoney(calc.totals.received, cur)} − fund expenses ${formatMoney(calc.totals.fund_expenses, cur)} − refunds ${formatMoney(calc.totals.refunded, cur)} = ${formatMoney(calc.totals.cash, cur)}`,
         `Sum of member balances: ${formatMoney(calc.totals.member_balance_sum, cur)}`, calc.reconciled ? 'Result: RECONCILED' : 'Result: NOT RECONCILED — ' + calc.problems.join('; ')] };
-    case 'expenses': return { ...head, title: 'Expense register', columns: [{ key: 'date', label: 'Date' }, { key: 'desc', label: 'Description' }, { key: 'cat', label: 'Category' }, { key: 'payer', label: 'Paid by' },
+    case 'expenses': return { ...head, title: 'Expense register', columns: [{ key: 'date', label: 'Date' }, { key: 'desc', label: 'For' }, { key: 'payer', label: 'Paid by' },
       { key: 'orig', label: 'Original' }, { key: 'rate', label: 'Rate' }, { key: 'amount', label: `Amount (${t.base_currency_code})`, money: true }, { key: 'split', label: 'Split' }],
-      rows: snap.expenses.map(e => ({ date: dmy(e.date), desc: e.description, cat: e.category_name, payer: e.paid_by_type === 'fund' ? 'Fund · ' + MODE[e.payment_mode] : nm(e.paid_by_member_id),
+      rows: snap.expenses.map(e => ({ date: dmy(e.date), desc: e.description, payer: e.paid_by_type === 'fund' ? 'Fund · ' + MODE[e.payment_mode] : nm(e.paid_by_member_id),
         orig: e.original_currency_code !== t.base_currency_code ? formatMoney(e.original_amount_minor, curOf(e.original_currency_code), { style: 'code' }) : '',
         rate: e.original_currency_code !== t.base_currency_code ? `${e.exchange_rate} (${dmy(e.exchange_rate_date)}, ${e.exchange_rate_source})` : '',
         amount: e.converted_amount_minor, split: `${e.split_mode} · ${e.shares.length}/${snap.members.length}` })), total: { date: 'Total', amount: calc.totals.expenses } };

@@ -85,7 +85,7 @@ async function homeView() {
 // ------------------------------------------------------------------ trip screens
 async function tripView() {
   const { snap, calc } = await S.store.compute(S.tripId);
-  S.last = { snap, calc }; S.cats = await S.store.listCategories();
+  S.last = { snap, calc };
   const code = snap.trip.base_currency_code;
   switch (S.tab) {
     case 'summary': return summaryTab(snap, calc, code);
@@ -99,7 +99,7 @@ async function tripView() {
 }
 
 function summaryTab(snap, calc, code) {
-  const T = calc.totals, mx = calc.byCategory[0]?.[1] || 1;
+  const T = calc.totals;
   return `${bubblePanel(snap.trip.id, code, calc.members)}<div class="hero"><div class="lab">Cash in hand with organiser</div><div class="big ${T.cash < 0 ? 'neg' : ''}">${money(T.cash, code)}</div>
     ${T.cash < 0 ? `<p class="warn">The fund has spent ${money(-T.cash, code)} more than it received. Collect more advance.</p>` : ''}
     ${calc.reconciled ? '<p class="okbox" style="margin-bottom:0">Reconciled: member balances and Cash + UPI + Bank all equal cash in hand.</p>' : `<div class="warn"><b>Not reconciled.</b><br>${calc.problems.map(esc).join('<br>')}</div>`}</div>
@@ -107,20 +107,17 @@ function summaryTab(snap, calc, code) {
       <div><span class="lab">From fund</span><b>${money(T.fund_expenses, code)}</b></div><div><span class="lab">Paid personally</span><b>${money(T.personal_expenses, code)}</b></div>
       <div><span class="lab">To collect</span><b class="neg">${money(T.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(T.refundable, code)}</b></div></div>
     <h2>Fund by account</h2><div class="grid">${calc.accounts.map(a => `<div><span class="lab">${esc(a.name)}</span><b>${money(a.balance, code)}</b></div>`).join('')}</div>
-    ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}
-    <h2>Spending by category</h2>${calc.byCategory.length ? `<div class="bars">${calc.byCategory.map(([c, v]) => `<div><span>${esc(c)}</span><i style="width:${(v / mx * 100).toFixed(1)}%"></i><span class="num">${money(v, code, 'symbol')}</span></div>`).join('')}</div>` : '<p class="empty">No expenses yet.</p>'}`;
+    ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}`;
 }
 
 function expensesTab(snap, calc, code) {
-  const f = S.filters, cats = [...new Set([...(S.cats || []).map(c => c.name), ...snap.expenses.map(e => e.category_name)])];
+  const f = S.filters;
   let L = snap.expenses.slice().reverse();
-  if (f.cat) L = L.filter(e => e.category_name === f.cat);
   if (f.payer) L = L.filter(e => (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
   if (f.q) L = L.filter(e => (e.description + ' ' + e.reference + ' ' + e.notes).toLowerCase().includes(f.q.toLowerCase()));
-  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.cat || f.payer || f.q;
+  const total = L.reduce((a, e) => a + e.converted_amount_minor, 0), on = f.payer || f.q;
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
-  return `<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+  return `<div class="filters"><select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
     <input class="inp" id="f-q" type="search" placeholder="Search expenses" value="${esc(f.q)}" style="margin:8px 0">
     ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
     <p class="mut">${L.length} ${L.length === 1 ? 'entry' : 'entries'} · ${money(total, code)}</p>
@@ -228,7 +225,7 @@ function txList(snap, code, L) {
         const fx = e.original_currency_code !== code ? `<span class="txfx">${money(e.original_amount_minor, e.original_currency_code, 'code')}</span>` : '';
         return `<div class="tx" data-exp="${e.id}" role="button" tabindex="0">
           ${e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer)}
-          <div class="txm"><div class="txt">${esc(e.description || e.category_name)}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
+          <div class="txm"><div class="txt">${esc(e.description || 'Expense')}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
             <div class="txd">${dmy(e.date)} · ${timeOf(e.created_at)}</div>
             <div class="txp"><b>${esc(payer)}</b> paid for</div></div>
           <div class="txr"><div class="txa">${money(e.converted_amount_minor, code, 'symbol', true)}</div>${fx}
