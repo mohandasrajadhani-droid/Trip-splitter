@@ -129,6 +129,8 @@ export class Store {
     return this.tx(async d => {
       const t = (await d.all('SELECT * FROM trips WHERE id=?', [id]))[0]; if (!t) return [];
       const files = (await d.all('SELECT r.file_name FROM expense_receipts r JOIN expenses e ON e.id=r.expense_id WHERE e.trip_id=?', [id])).map(r => r.file_name);
+      const photos = (await d.all("SELECT photo_file FROM members WHERE trip_id=? AND photo_file<>''", [id])).map(r => r.photo_file);
+      files.photos = photos;
       await d.run('DELETE FROM fund_transactions WHERE trip_id=?', [id]);
       await d.run('DELETE FROM settlements WHERE trip_id=? AND reverses_id IS NOT NULL', [id]);
       await d.run('DELETE FROM trips WHERE id=?', [id]);
@@ -187,6 +189,16 @@ export class Store {
       await this._audit(d, o.trip_id, 'member', id, 'update', o, m);
     });
   }
+  /** Set or clear a member photo. Returns the previous file name (to delete). */
+  async setMemberPhoto(id, fileName) {
+    return this.tx(async d => {
+      const o = (await d.all('SELECT * FROM members WHERE id=?', [id]))[0]; if (!o) fail('Member not found.', 'notfound');
+      await d.run('UPDATE members SET photo_file=?, updated_at=? WHERE id=?', [fileName || '', nowIso(), id]);
+      await this._audit(d, o.trip_id, 'member', id, fileName ? 'photo' : 'photo_remove', null, null);
+      return o.photo_file || '';
+    });
+  }
+  allPhotoFiles() { return this.read(async d => (await d.all("SELECT photo_file FROM members WHERE photo_file<>''")).map(r => r.photo_file)); }
   async memberUsage(id) {
     return this.read(async d => (await d.all(`SELECT (SELECT COUNT(*) FROM advances WHERE member_id=?1) a, (SELECT COUNT(*) FROM expenses WHERE paid_by_member_id=?1) p,
       (SELECT COUNT(*) FROM expense_shares WHERE member_id=?1) s, (SELECT COUNT(*) FROM settlements WHERE member_id=?1) t`, [id]))[0]);
@@ -198,6 +210,7 @@ export class Store {
       const o = (await d.all('SELECT * FROM members WHERE id=?', [id]))[0]; if (!o) return;
       await d.run('DELETE FROM members WHERE id=?', [id]);
       await this._audit(d, o.trip_id, 'member', id, 'delete', o, null);
+      return o.photo_file || '';
     });
   }
 

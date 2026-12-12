@@ -170,6 +170,11 @@ CREATE TABLE recurring_expenses (
 CREATE INDEX ix_recurring_trip ON recurring_expenses(trip_id, active, next_date);
 ALTER TABLE expenses ADD COLUMN recurring_id TEXT REFERENCES recurring_expenses(id) ON DELETE SET NULL;
 `
+  },
+  {
+    version: 3,
+    name: 'member photos',
+    sql: `ALTER TABLE members ADD COLUMN photo_file TEXT NOT NULL DEFAULT '';`
   }
 ];
 

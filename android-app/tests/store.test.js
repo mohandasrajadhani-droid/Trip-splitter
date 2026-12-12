@@ -13,7 +13,7 @@ const exp = (o) => ({ date: today, description: 'x', paid_by_type: 'fund', payme
 
 test('1-2 fresh database and trip creation', async () => {
   const s = await newStore();
-  assert.equal(await s.schemaVersion(), 2);
+  assert.equal(await s.schemaVersion(), 3);
   const tid = await s.createTrip({ name: 'Goa', currency: 'INR', start_date: '2026-12-20', end_date: '2026-12-23', destination: 'Goa', description: 'Year end' });
   const t = await s.getTrip(tid);
   assert.equal(t.base_currency_code, 'INR'); assert.equal(t.currency_symbol, '₹'); assert.equal(t.currency_decimal_places, 2); assert.equal(t.status, 'active');
@@ -142,4 +142,15 @@ test('multi-currency: trips in INR, USD, EUR, AED, JPY and KWD; foreign expense;
   const dash = await s.dashboard();
   assert.ok(dash.byCurrency.every(g => typeof g.currency === 'string'));
   assert.equal(new Set(dash.byCurrency.map(g => g.currency)).size, dash.byCurrency.length, 'totals are kept per currency');
+});
+
+test('member photos: set, replace, clear; returned for deletion', async () => {
+  const s = await newStore();
+  const { tid, others: [a] } = await tripWith(s, 2);
+  assert.equal(await s.setMemberPhoto(a.id, 'p-1.jpg'), '');
+  assert.equal(await s.setMemberPhoto(a.id, 'p-2.jpg'), 'p-1.jpg', 'old file returned so it can be deleted');
+  assert.equal((await s.listMembers(tid)).find(m => m.id === a.id).photo_file, 'p-2.jpg');
+  assert.deepEqual(await s.allPhotoFiles(), ['p-2.jpg']);
+  const files = await s.deleteTrip(tid);
+  assert.deepEqual(files.photos, ['p-2.jpg']);
 });

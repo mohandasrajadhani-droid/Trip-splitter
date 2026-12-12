@@ -55,12 +55,25 @@ public class TripNativePlugin extends Plugin {
         if (call == null) return;
         if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) { call.reject("cancelled", "CANCELLED"); return; }
         Uri uri = result.getData().getData();
-        String[] cols = { ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER };
+        String[] cols = { ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI };
         try (Cursor c = getContext().getContentResolver().query(uri, cols, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 JSObject r = new JSObject();
                 r.put("name", c.getString(0) == null ? "" : c.getString(0));
                 r.put("phone", c.getString(1) == null ? "" : c.getString(1));
+                // Contact photo, if the phone allows it with the one-contact grant (no contacts permission is requested).
+                try {
+                    String thumb = c.getString(2);
+                    if (thumb != null) {
+                        try (InputStream in = getContext().getContentResolver().openInputStream(Uri.parse(thumb))) {
+                            if (in != null) {
+                                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                                BackupEngine.pipe(in, bo);
+                                if (bo.size() > 0 && bo.size() < 2_000_000) r.put("photo", android.util.Base64.encodeToString(bo.toByteArray(), android.util.Base64.NO_WRAP));
+                            }
+                        }
+                    }
+                } catch (Exception ignore) { /* not allowed on this phone: name and number are enough */ }
                 call.resolve(r);
             } else call.reject("Could not read the chosen contact.");
         } catch (Exception e) { call.reject("Could not read the chosen contact: " + e.getMessage()); }

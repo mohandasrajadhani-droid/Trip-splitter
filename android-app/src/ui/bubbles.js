@@ -46,7 +46,7 @@ export function bubblePanel(tripId, code, members, opts = {}) {
       <div class="bseg" role="group" aria-label="Balance view"><button data-bview="bubbles" aria-pressed="${view === 'bubbles'}">Bubbles</button><button data-bview="list" aria-pressed="${view === 'list'}">List</button></div>
       ${view === 'bubbles' ? `<button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles" title="Rearrange">⟳</button>` : ''}</div>
     ${view === 'bubbles'
-      ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser }))))}'></div>
+      ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>
          <div class="blegend"><span><i class="b-pos"></i>to receive</span><span><i class="b-neg"></i>to pay</span><span><i class="b-zero"></i>settled</span></div>`
       : `<div class="list blist">${members.map(m => `<div class="item" data-mstate="${m.id}" data-trip="${esc(tripId)}" role="button" tabindex="0"><b><i class="dot ${m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero'}"></i>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b>
           <span class="num ${m.balance > 0 ? 'pos' : m.balance < 0 ? 'neg' : 'mut'}" style="font-weight:800">${m.balance > 0 ? '+' : ''}${formatMoney(m.balance, curOf(code), { style: 'symbol', locale: S.prefs.locale })}</span>
@@ -93,9 +93,10 @@ export function drawBubbles() {
       if (!fit(amt, amtFs)) { amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + compact(m.balance, cur); amtFs = Math.max(10, Math.min(amtFs + 2, (m.r * 1.72) / (amt.length * 0.58))); }
       const showStatus = m.r >= 46;
       const label = `${m.name}${m.org ? ' (organiser)' : ''}: ${status} ${formatMoney(Math.abs(m.balance), cur)}`;
-      return `<g class="bub ${cls}" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" role="button" tabindex="0" aria-label="${esc(label)}"
+      return `<g class="bub ${cls}${m.photo ? " hp" : ""}" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" role="button" tabindex="0" aria-label="${esc(label)}"
           style="transform:translate(${p.x}px,${p.y}px)" data-tx="${m.x}" data-ty="${m.y}">
-        <circle r="${p.r}" data-r="${m.r}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
+        ${m.photo ? `<clipPath id="cp-${esc(m.id)}"><circle r="${p.r}" data-r="${m.r}"></circle></clipPath><image href="${esc(m.photo)}" x="${-m.r}" y="${-m.r}" width="${2 * m.r}" height="${2 * m.r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp-${esc(m.id)})"></image>` : ''}
+        <circle class="${m.photo ? 'tint' : ''}" r="${p.r}" data-r="${m.r}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
         <text class="bn" y="${showStatus ? -m.r * 0.22 : -m.r * 0.12}" style="font-size:${nameFs}px">${esc(name)}</text>
         <text class="ba" y="${showStatus ? m.r * 0.16 : m.r * 0.28}" style="font-size:${amtFs}px">${esc(amt)}</text>
         ${showStatus ? `<text class="bs" y="${m.r * 0.46}" style="font-size:${Math.max(10, Math.min(12.5, m.r * 0.19))}px">${m.org ? 'organiser' : status}</text>` : ''}

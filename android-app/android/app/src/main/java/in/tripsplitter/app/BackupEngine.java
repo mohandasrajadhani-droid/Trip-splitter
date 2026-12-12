@@ -50,6 +50,7 @@ public class BackupEngine {
 
     public File dbFile() { return ctx.getDatabasePath(DB_NAME); }
     public File receiptsDir() { return new File(ctx.getFilesDir(), "receipts"); }
+    public File photosDir() { return new File(ctx.getFilesDir(), "photos"); }
     public File privateBackupDir() { File d = new File(ctx.getFilesDir(), "backups"); d.mkdirs(); return d; }
     public SharedPreferences prefs() { return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
@@ -83,6 +84,8 @@ public class BackupEngine {
             File zip = new File(privateBackupDir(), name);
             File[] receipts = receiptsDir().listFiles();
             if (receipts == null) receipts = new File[0];
+            File[] photos = photosDir().listFiles();
+            if (photos == null) photos = new File[0];
 
             JSONObject manifest = new JSONObject();
             manifest.put("format", FORMAT);
@@ -99,6 +102,9 @@ public class BackupEngine {
             JSONArray rl = new JSONArray();
             for (File f : receipts) if (f.isFile()) rl.put(f.getName());
             manifest.put("receipts", rl);
+            JSONArray pl = new JSONArray();
+            for (File f : photos) if (f.isFile()) pl.put(f.getName());
+            manifest.put("photos", pl);
 
             try (ZipOutputStream zo = new ZipOutputStream(new FileOutputStream(zip))) {
                 zo.putNextEntry(new ZipEntry("manifest.json"));
@@ -106,6 +112,7 @@ public class BackupEngine {
                 zo.closeEntry();
                 addFile(zo, snap, "database/tripsplitter.db");
                 for (File f : receipts) if (f.isFile()) addFile(zo, f, "receipts/" + f.getName());
+                for (File f : photos) if (f.isFile()) addFile(zo, f, "photos/" + f.getName());
             }
             // Verify what was written before anyone relies on it.
             JSONObject v = inspectZip(zip, Integer.MAX_VALUE, "backup-verify");
@@ -254,6 +261,13 @@ public class BackupEngine {
             File[] list = newR.listFiles();
             if (list != null) for (File f : list) copy(f, new File(rd, f.getName()));
             deleteRecursive(old);
+
+            // member photos (older backups have none: then existing photos are cleared, matching the restored data)
+            File pd = photosDir();
+            deleteRecursive(pd);
+            pd.mkdirs();
+            File[] plist = new File(staging, "photos").listFiles();
+            if (plist != null) for (File f : plist) copy(f, new File(pd, f.getName()));
             deleteRecursive(staging);
 
             JSONObject out = new JSONObject();

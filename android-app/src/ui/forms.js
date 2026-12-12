@@ -3,7 +3,7 @@ import { S, money, dmy } from './ctx.js';
 import { esc, $, $$, sheet, confirmDlg, alertDlg, toast, todayIso, overlays } from './ui.js';
 import { toMinor, minorToDecimal, parseRate, convertMinor, allocate, parseUnits } from '../core/money.js';
 import { getCurrency, searchCurrencies, curOf } from '../core/currency.js';
-import { captureReceipt, receiptSrc, deleteReceiptFiles, shareReceipt, pickContact, canPickContact, pickFile } from '../platform/platform.js';
+import { captureReceipt, receiptSrc, deleteReceiptFiles, shareReceipt, pickContact, canPickContact, pickFile, photoUrl, savePhotoBase64, captureMemberPhoto, deletePhotoFiles } from '../platform/platform.js';
 import { parseVcf, chatTextFromBytes, peopleFromText } from '../core/importers.js';
 import { tipsSheet } from './tips.js';
 
@@ -53,7 +53,7 @@ export async function tripForm(tripId) {
     actions: [
       ...(t ? [{ label: 'Delete', cls: 'danger', onClick: async h => {
         if (!(await confirmDlg(`Delete “${t.name}” with all its members, advances, expenses, settlements and receipts? This cannot be undone.\n\nTake a backup first if you may need it.`, { ok: 'Delete trip', danger: true }))) return;
-        const files = await st().deleteTrip(tripId); await deleteReceiptFiles(files); h.close(); S.view = 'home'; S.tripId = null; await S.refresh(); toast('Trip deleted');
+        const files = await st().deleteTrip(tripId); await deleteReceiptFiles(files); await deletePhotoFiles(files.photos); h.close(); S.view = 'home'; S.tripId = null; await S.refresh(); toast('Trip deleted');
       } }] : []),
       { label: 'Save', cls: 'pri', onClick: async h => {
         const v = n => $(`[name="${n}"]`, h.el)?.value;
@@ -348,19 +348,33 @@ export async function settlementForm(tripId, memberId) {
 // ------------------------------------------------------------------ member
 export async function memberForm(tripId, memberId) {
   const m = memberId ? (await st().listMembers(tripId)).find(x => x.id === memberId) : null;
+  let photo = m?.photo_file || '', changed = false, fresh = [];  // fresh = files created in this form
+  const avatarHtml = name => { const u = photoUrl(photo); return u ? `<span class="av av-img"><img src="${esc(u)}" alt="Photo"></span>` : `<span class="av" style="--h:${[...String(name || '?')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)}">${esc(String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?')}</span>`; };
   sheet({
     title: m ? 'Edit member' : 'Add member',
-    body: `<label class="f">Name<input id="name" value="${esc(m?.name || '')}" autofocus></label>
+    body: `<div class="mphoto"><span id="pv"></span><div class="row" style="flex:1"><button type="button" class="btn" id="ptake">Take photo</button><button type="button" class="btn" id="pchoose">Choose photo</button><button type="button" class="btn ghost" id="prm" hidden>Remove</button></div></div>
+      <label class="f">Name<input id="name" value="${esc(m?.name || '')}" autofocus></label>
       <label class="f">Mobile number<input id="phone" type="tel" inputmode="tel" value="${esc(m?.phone || '')}"></label>
-      ${canPickContact && !m ? '<button type="button" class="btn big" id="pc">Pick from phone contacts</button><p class="hint" style="margin-top:6px">Opens your contacts app. Trip Splitter does not get access to your other contacts.</p>' : ''}
+      ${canPickContact && !m ? '<button type="button" class="btn big" id="pc">Pick from phone contacts</button><p class="hint" style="margin-top:6px">Opens your contacts app. The contact’s photo is copied too when your phone allows it.</p>' : ''}
       <label class="chk"><input type="checkbox" id="org"${m?.is_organiser ? ' checked' : ''}> Organiser (holds the common fund)</label>
       <label class="f">Notes<input id="notes" value="${esc(m?.notes || '')}"></label>`,
-    onMount(el) { const b = $('#pc', el); if (b) b.onclick = async () => { const c = await pickContact(); if (c) { $('#name', el).value = c.name; $('#phone', el).value = c.phone; } }; },
+    onMount(el, hs) {
+      const draw = () => { $('#pv', el).innerHTML = avatarHtml($('#name', el).value || m?.name); $('#prm', el).hidden = !photo; };
+      const setPhoto = f => { if (f) { photo = f; fresh.push(f); changed = true; draw(); } };
+      $('#name', el).addEventListener('input', draw);
+      $('#ptake', el).onclick = async () => { try { setPhoto(await captureMemberPhoto(true)); } catch (e) { hs.err('Could not get the photo: ' + e.message); } };
+      $('#pchoose', el).onclick = async () => { try { setPhoto(await captureMemberPhoto(false)); } catch (e) { hs.err('Could not get the photo: ' + e.message); } };
+      $('#prm', el).onclick = () => { photo = ''; changed = true; draw(); };
+      const b = $('#pc', el); if (b) b.onclick = async () => { const c = await pickContact(); if (c) { $('#name', el).value = c.name; $('#phone', el).value = c.phone; if (c.photo) setPhoto(await savePhotoBase64(c.photo)); draw(); } };
+      hs.saved = false; draw();
+    },
+    onClose() { /* delete photos taken here but not saved */ },
     actions: [
-      ...(m ? [{ label: 'Remove', cls: 'danger', onClick: async h => { if (!(await confirmDlg(`Remove ${m.name} from this trip?`, { ok: 'Remove', danger: true }))) return; await st().deleteMember(m.id); h.close(); await S.refresh(); toast('Member removed'); } }] : []),
+      ...(m ? [{ label: 'Remove', cls: 'danger', onClick: async h => { if (!(await confirmDlg(`Remove ${m.name} from this trip?`, { ok: 'Remove', danger: true }))) return; const f = await st().deleteMember(m.id); await deletePhotoFiles([f, ...fresh]); h.close(); await S.refresh(); toast('Member removed'); } }] : []),
       { label: 'Save', cls: 'pri', onClick: async h => {
         const el = h.el, v = { name: $('#name', el).value, phone: $('#phone', el).value, is_organiser: $('#org', el).checked, notes: $('#notes', el).value };
-        if (m) await st().updateMember(m.id, v); else await st().addMember(tripId, v);
+        const id = m ? (await st().updateMember(m.id, v), m.id) : await st().addMember(tripId, v);
+        if (changed) { const old = await st().setMemberPhoto(id, photo); await deletePhotoFiles([old, ...fresh.filter(f => f !== photo)].filter(Boolean)); }
         h.close(); await S.refresh(); toast(m ? 'Member saved' : 'Member added');
       } }
     ]
@@ -380,6 +394,11 @@ export async function addFromContacts(tripId) {
 
 async function addPeople(tripId, list) {
   const r = await st().addMembersBulk(tripId, list);
+  const withPhoto = list.filter(p => p.photo);
+  if (withPhoto.length) {
+    const ms = await st().listMembers(tripId);
+    for (const p of withPhoto) { const mm = ms.find(x => r.added.includes(x.id) && x.name.toLowerCase() === String(p.name).trim().toLowerCase()); if (mm) await st().setMemberPhoto(mm.id, await savePhotoBase64(p.photo)); }
+  }
   await S.refresh();
   if (r.skipped.length) await alertDlg(`${r.added.length} added.\nSkipped ${r.skipped.length}:\n` + r.skipped.slice(0, 15).map(s => `• ${s.name}: ${s.reason}`).join('\n') + (r.skipped.length > 15 ? '\n…' : ''), 'Members added');
   else toast(`${r.added.length} member${r.added.length === 1 ? '' : 's'} added`);

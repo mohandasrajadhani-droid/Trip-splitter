@@ -114,3 +114,40 @@ export async function appVersion() {
 
 /** Update the home-screen widget text (Android only). */
 export async function updateWidget(data) { if (!isNative) return; try { await TripNative.updateWidget(data); } catch { /* widget not available */ } }
+
+// ---------- member photos ----------
+const PHOTO_DIR = 'photos';
+let dataBase = null;            // file:// URI of the app's data folder, resolved once
+const webPhotos = new Map();    // browser preview only
+export async function initPhotos() {
+  if (isNative && !dataBase) { try { dataBase = (await Filesystem.getUri({ path: '', directory: Directory.Data })).uri.replace(/\/$/, ''); } catch { /* unavailable */ } }
+}
+/** Synchronous image URL for a stored photo ('' if none). */
+export function photoUrl(file) {
+  if (!file) return '';
+  if (!isNative) return webPhotos.get(file) || '';
+  return dataBase ? Capacitor.convertFileSrc(`${dataBase}/${PHOTO_DIR}/${file}`) : '';
+}
+const newPhotoName = ext => `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+/** Save a base64 JPEG/PNG (e.g. from a contact) as a member photo; returns the file name. */
+export async function savePhotoBase64(b64, ext = 'jpg') {
+  const name = newPhotoName(ext);
+  if (isNative) await Filesystem.writeFile({ path: `${PHOTO_DIR}/${name}`, data: b64, directory: Directory.Data, recursive: true });
+  else webPhotos.set(name, `data:image/${ext === 'png' ? 'png' : 'jpeg'};base64,${b64}`);
+  return name;
+}
+/** Take or choose a member photo (square-ish, small). Returns file name or null. */
+export async function captureMemberPhoto(fromCamera) {
+  if (isNative) {
+    let p;
+    try { p = await Camera.getPhoto({ source: fromCamera ? CameraSource.Camera : CameraSource.Photos, resultType: CameraResultType.Base64, quality: 75, width: 400, height: 400, correctOrientation: true, saveToGallery: false }); }
+    catch (e) { if (/cancel/i.test(e?.message || '')) return null; throw e; }
+    return savePhotoBase64(p.base64String, (p.format || 'jpeg') === 'png' ? 'png' : 'jpg');
+  }
+  const f = await pickFile('image/*'); if (!f) return null;
+  const name = newPhotoName('jpg'); webPhotos.set(name, URL.createObjectURL(f)); return name;
+}
+export async function deletePhotoFiles(names) {
+  if (!isNative) return;
+  for (const n of names || []) if (n) { try { await Filesystem.deleteFile({ path: `${PHOTO_DIR}/${n}`, directory: Directory.Data }); } catch { /* gone */ } }
+}

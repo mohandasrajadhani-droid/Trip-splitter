@@ -95,6 +95,11 @@ export const TIPS = {
     short: 'In a hurry? Long-press your home screen → Widgets → Trip Splitter. The widget shows who should pay next and has a big “+ Add expense” button: enter only the amount, what it was for and who paid; it is shared equally by everyone.',
     more: ['You can also long-press the Trip Splitter app icon and choose “Add expense”.', 'The widget follows the trip you opened last.', 'Use “More options” on the quick screen for unequal splits, another currency or a receipt.']
   },
+  photos: {
+    title: 'Add member photos for a nicer group',
+    short: 'Without a photo, a member shows coloured initials. Open a member (Members tab) and tap Take photo or Choose photo; the photo then appears in the bubbles, the expense list and statements.',
+    more: ['When you add someone with “Pick from phone contacts”, their contact photo is copied too if your phone allows it.', 'WhatsApp profile pictures cannot be read by other apps; save the picture to your gallery and use Choose photo.', 'Photos are included in backups.']
+  },
   currency: {
     title: 'Spend in another currency',
     short: 'Each trip has one main currency. For a bill in another currency, tap the currency button next to the amount, type the exchange rate and confirm it. The original amount and rate are kept; balances use the trip currency.',

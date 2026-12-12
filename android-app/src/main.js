@@ -1,7 +1,7 @@
 // Trip Splitter — app shell, screens and navigation.
 import { S, money, dmy } from './ui/ctx.js';
 import { esc, $, $$, toast, confirmDlg, alertDlg, closeTop, overlays, sheet } from './ui/ui.js';
-import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget } from './platform/platform.js';
+import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget, initPhotos, photoUrl } from './platform/platform.js';
 import { Store } from './db/store.js';
 import { SCHEMA_VERSION } from './db/schema.js';
 import { CURRENCY_SOURCE, getCurrency, CURRENCIES, curOf } from './core/currency.js';
@@ -71,9 +71,9 @@ async function homeView() {
     <div><span class="lab">To collect</span><b class="neg">${money(g.outstanding, g.currency)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(g.refundable, g.currency)}</b></div></div></div>`).join('');
   const pick = d.trips.find(t => t.id === S.homeTrip) || d.trips.find(t => t.status === 'active') || d.trips[0];
   S.homeTrip = pick.id;
-  const { calc: pc } = await S.store.compute(pick.id);
+  const { calc: pc, snap: ps } = await S.store.compute(pick.id);
   const chips = `<div class="tchips" role="tablist">${d.trips.map(t => `<button role="tab" data-htrip="${t.id}" aria-selected="${t.id === pick.id}">${esc(t.name)}</button>`).join('')}<button data-act="new-trip" aria-label="New trip">＋</button></div>`;
-  const panel = bubblePanel(pick.id, pick.base_currency_code, pc.members, { header: chips });
+  const panel = bubblePanel(pick.id, pick.base_currency_code, withPhotos(pc.members, ps.members), { header: chips });
   return `${panel}<div class="acts" style="margin-top:0"><button class="btn pri" data-open="${pick.id}">Open trip</button><button class="btn" data-open="${pick.id}" data-go="settle">Settle up</button></div>
     <div class="row" style="margin-bottom:6px"><span class="lab grow">${d.totalTrips} trip${d.totalTrips > 1 ? 's' : ''} · ${d.activeTrips} active</span><button class="btn" data-act="new-trip">New trip</button></div>
     ${d.byCurrency.length > 1 ? '<p class="hint" style="margin:4px 0 10px">Totals are kept separate for each currency.</p>' : ''}${groups}
@@ -103,7 +103,7 @@ async function tripView() {
 
 function summaryTab(snap, calc, code) {
   const T = calc.totals, mx = calc.byCategory[0]?.[1] || 1;
-  return `${bubblePanel(snap.trip.id, code, calc.members)}<div class="hero"><div class="lab">Cash in hand with organiser</div><div class="big ${T.cash < 0 ? 'neg' : ''}">${money(T.cash, code)}</div>
+  return `${bubblePanel(snap.trip.id, code, withPhotos(calc.members, snap.members))}<div class="hero"><div class="lab">Cash in hand with organiser</div><div class="big ${T.cash < 0 ? 'neg' : ''}">${money(T.cash, code)}</div>
     ${T.cash < 0 ? `<p class="warn">The fund has spent ${money(-T.cash, code)} more than it received. Collect more advance.</p>` : ''}
     ${calc.reconciled ? '<p class="okbox" style="margin-bottom:0">Reconciled: member balances and Cash + UPI + Bank all equal cash in hand.</p>' : `<div class="warn"><b>Not reconciled.</b><br>${calc.problems.map(esc).join('<br>')}</div>`}</div>
     <div class="grid"><div><span class="lab">Advances</span><b>${money(T.advances, code)}</b></div><div><span class="lab">Total expenses</span><b>${money(T.expenses, code)}</b></div>
@@ -213,12 +213,13 @@ async function pickMember(title) {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 export const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
-export const avatar = (name, size = 'md') => `<span class="av av-${size}" style="--h:${hue(name)}" aria-hidden="true">${esc(initials(name))}</span>`;
+export const avatar = (name, size = 'md', photo = '') => { const u = photoUrl(photo); return u ? `<span class="av av-${size} av-img" aria-hidden="true"><img src="${esc(u)}" alt=""></span>` : `<span class="av av-${size}" style="--h:${hue(name)}" aria-hidden="true">${esc(initials(name))}</span>`; };
+const withPhotos = (calcMembers, members) => calcMembers.map(m => ({ ...m, photo: photoUrl(members.find(x => x.id === m.id)?.photo_file) }));
 const timeOf = iso => { const d = new Date(iso); if (isNaN(d)) return ''; let h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return `${h}:${m} ${ap}`; };
 
 function txList(snap, code, L) {
   if (!L.length) return '<p class="empty">No expenses yet. Tap “+ Expense”.</p>';
-  const nm = id => snap.members.find(m => m.id === id)?.name || '?';
+  const nm = id => snap.members.find(m => m.id === id)?.name || '?', ph = id => snap.members.find(m => m.id === id)?.photo_file || '';
   const groups = new Map();
   for (const e of L) { const k = e.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
   return [...groups.entries()].map(([k, list]) => {
@@ -226,15 +227,15 @@ function txList(snap, code, L) {
     return `<details class="txg" open><summary><span>${MONTHS[+mo - 1]} ${y}</span><span class="mut">${money(tot, code, 'symbol')}</span></summary>
       ${list.map(e => {
         const payer = e.paid_by_type === 'fund' ? 'Common fund' : nm(e.paid_by_member_id);
-        const shares = e.shares.map(x => nm(x.member_id)), more = Math.max(0, shares.length - 3);
+        const shares = e.shares.map(x => nm(x.member_id)), sids = e.shares.map(x => x.member_id), more = Math.max(0, shares.length - 3);
         const fx = e.original_currency_code !== code ? `<span class="txfx">${money(e.original_amount_minor, e.original_currency_code, 'code')}</span>` : '';
         return `<div class="tx" data-exp="${e.id}" role="button" tabindex="0">
-          ${e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer)}
+          ${e.paid_by_type === 'fund' ? `<span class="av av-md av-fund" aria-hidden="true">${esc(curOf(code).symbol.slice(0, 3))}</span>` : avatar(payer, 'md', ph(e.paid_by_member_id))}
           <div class="txm"><div class="txt">${esc(e.description || e.category_name)}${e.recurring_id ? ' <span aria-label="repeating expense">🔁</span>' : ''}${e.receipt_count ? ' <span class="clip" aria-label="has receipt">📎</span>' : ''}</div>
             <div class="txd">${dmy(e.date)} · ${timeOf(e.created_at)}</div>
             <div class="txp"><b>${esc(payer)}</b> paid for</div></div>
           <div class="txr"><div class="txa">${money(e.converted_amount_minor, code, 'symbol', true)}</div>${fx}
-            <div class="avs" aria-label="Shared by ${esc(shares.join(', '))}">${shares.slice(0, 3).map(n => avatar(n, 'sm')).join('')}${more ? `<span class="av av-sm av-more">+${more}</span>` : ''}</div></div>
+            <div class="avs" aria-label="Shared by ${esc(shares.join(', '))}">${sids.slice(0, 3).map(id => avatar(nm(id), 'sm', ph(id))).join('')}${more ? `<span class="av av-sm av-more">+${more}</span>` : ''}</div></div>
         </div>`; }).join('')}</details>`;
   }).join('');
 }
@@ -250,7 +251,7 @@ async function memberSheet(tripId, memberId) {
   const flag = (snap.legacyFlags || []).find(f => f.member_id === memberId);
   sheet({
     title: m.name,
-    body: `<div class="mhead">${avatar(m.name, 'lg')}<div><div class="lab">${m.is_organiser ? 'Organiser · ' : ''}${esc(mem?.phone || '')}</div>
+    body: `<div class="mhead">${avatar(m.name, 'lg', mem?.photo_file)}<div><div class="lab">${m.is_organiser ? 'Organiser · ' : ''}${esc(mem?.phone || '')}</div>
         <div class="big ${cls}" style="font-size:clamp(26px,8vw,38px);white-space:nowrap;word-break:normal">${m.balance > 0 ? '+' : ''}${money(m.balance, code, 'symbol')}</div>
         <div style="font-weight:700" class="${cls}">${m.balance > 0 ? (m.is_organiser ? 'the fund owes you' : 'to receive from the organiser') : m.balance < 0 ? (m.is_organiser ? 'you owe the fund' : 'to pay the organiser') : 'fully settled'}</div></div></div>
       <table><tbody>
@@ -417,6 +418,7 @@ App.addListener?.('backButton', async () => {
 async function boot() {
   try {
     await S.openDb();
+    await initPhotos();
     S.prefs = { ...S.prefs, ...(await S.store.getSetting('prefs', {})) };
     await render();
     if (isNative) { await backupSettings(); await syncBackupLog().catch(() => {}); }

@@ -190,3 +190,11 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .tipd summary::after{content:'⌄';font-size:24px;transition:transform .2s;color:var(--mut)}
 .tipd[open] summary::after{transform:rotate(180deg)}
 .tipd p{font-size:17px;line-height:1.5;color:var(--mut);margin:0 0 12px}
+
+/* member photos */
+.av-img{background:var(--pan);overflow:hidden;padding:0}.av-img img{width:100%;height:100%;object-fit:cover;display:block}
+.bub circle.tint{fill-opacity:.62}
+.mphoto{display:flex;gap:14px;align-items:center;margin:0 0 16px}
+.mphoto .av{width:84px;height:84px;font-size:30px}
+.mphoto .btn{min-height:44px;font-size:15px;padding:0 12px}
+.bub.hp text{stroke:rgb(0 0 0/.45);stroke-width:3px;paint-order:stroke;stroke-linejoin:round}
