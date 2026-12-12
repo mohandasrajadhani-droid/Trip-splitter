@@ -1,0 +1,36 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { newStore, today } from './helpers.js';
+import { buildReport, reportCatalog, toCSV, toPDF, shareTexts, dmy } from '../src/core/reports.js';
+
+test('17-19: every report builds, CSV and PDF export, share texts', async () => {
+  const s = await newStore();
+  const tid = await s.createTrip({ name: 'Kodai', currency: 'INR', destination: 'Kodaikanal', start_date: today });
+  await s.addMembersBulk(tid, [{ name: 'Anil', phone: '9847012345' }, { name: 'Biju' }]);
+  const ms = await s.listMembers(tid), ids = ms.map(m => m.id), [org, a, b] = ms;
+  await s.saveAdvance(tid, { member_ids: ids, amount_minor: 100000, date: today, mode: 'upi', reference: 'UTR9' });
+  await s.saveExpense(tid, { date: today, paid_by_type: 'fund', split_mode: 'equal', included: ids, original_amount_minor: 450000, description: 'Rooms, 2 nights' });
+  await s.saveExpense(tid, { date: today, paid_by_type: 'member', paid_by_member_id: a.id, split_mode: 'equal', included: ids, original_amount_minor: 30000, original_currency_code: 'USD', exchange_rate: '84.5', rate_approved: true, description: 'Taxi' });
+  await s.addSettlement(tid, { member_id: b.id, direction: 'member_to_organiser', amount_minor: 50000, date: today, mode: 'cash' });
+  const { snap, calc } = await s.compute(tid);
+  assert.ok(calc.reconciled);
+  const all = reportCatalog().map(([k]) => buildReport(k, snap, calc));
+  all.push(buildReport('statement', snap, calc, { memberId: a.id }));
+  for (const r of all) assert.ok(r.rows.length > 0, r.title);
+  const csv = toCSV(all);
+  assert.ok(csv.startsWith('﻿'));
+  assert.match(csv, /Rooms, 2 nights/); assert.match(csv, /"Rooms, 2 nights"/, 'commas are quoted');
+  assert.match(csv, /USD 300\.00/); assert.match(csv, /84\.5/); assert.match(csv, /4500\.00/);
+  assert.match(csv, /RECONCILED/);
+  const fonts = { regular: readFileSync(new URL('../public/fonts/DejaVuSans.ttf', import.meta.url)).toString('binary'), bold: readFileSync(new URL('../public/fonts/DejaVuSans-Bold.ttf', import.meta.url)).toString('binary') };
+  const pdf = await toPDF(all, fonts);
+  assert.equal(String.fromCharCode(...pdf.slice(0, 4)), '%PDF');
+  assert.ok(pdf.length > 20000);
+  const tx = shareTexts(snap, calc);
+  assert.match(tx.summary(), /\*Kodai\*/);
+  assert.match(tx.reminder(b.id), /Balance to pay/);
+  assert.match(tx.final(), /final settlement/);
+  assert.match(tx.statement(a.id), /statement for Anil/);
+  assert.equal(dmy('2026-12-08'), '08-12-2026');
+});
