@@ -4,3 +4,4 @@ dist/
 *.keystore
 android/keystore.properties
 build.log
+!android/app/shared-debug.keystore

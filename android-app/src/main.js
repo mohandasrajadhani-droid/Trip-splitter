@@ -60,13 +60,15 @@ async function homeView() {
   if (!d.totalTrips) return `<div class="hero"><div class="big" style="font-size:34px">No trips yet</div><p>Create a trip, add the members, collect advances and record expenses. Everything stays on this phone.</p></div>
     <button class="btn big pri" data-act="new-trip">Create a trip</button>
     <div class="card" style="margin-top:18px"><b>Used the earlier Trip Splitter?</b><p class="mut" style="margin:6px 0 10px">In the old app tap “Save to phone” or “Backup”, then import that file here.</p><button class="btn" data-act="go-settings">Import old data</button></div>`;
-  const groups = d.byCurrency.map(g => `<div class="card"><div class="row"><b class="grow" style="font-size:18px">${esc(g.currency)} trips</b><span class="mut">${g.trips} trip${g.trips > 1 ? 's' : ''} · ${g.active} active · ${g.members} participants</span></div>
+  const groups = d.byCurrency.map(g => `<div class="card"><div class="row"><b class="grow" style="font-size:18px;white-space:nowrap">${esc(g.currency)} trips</b><span class="mut">${g.trips} trip${g.trips > 1 ? 's' : ''} · ${g.active} active · ${g.members} participants</span></div>
     <div class="grid"><div><span class="lab">Advances</span><b>${money(g.advances, g.currency)}</b></div><div><span class="lab">Expenses</span><b>${money(g.expenses, g.currency)}</b></div>
     <div><span class="lab">To collect</span><b class="neg">${money(g.outstanding, g.currency)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(g.refundable, g.currency)}</b></div></div></div>`).join('');
   return `<div class="row" style="margin-bottom:6px"><span class="lab grow">${d.totalTrips} trip${d.totalTrips > 1 ? 's' : ''} · ${d.activeTrips} active</span><button class="btn" data-act="new-trip">New trip</button></div>
     ${d.byCurrency.length > 1 ? '<p class="hint" style="margin:4px 0 10px">Totals are kept separate for each currency.</p>' : ''}${groups}
-    <h2>Trips</h2><div class="list">${d.trips.map(t => `<div class="item" data-open="${t.id}" role="button" tabindex="0"><b>${esc(t.name)}${chip(t.status)}</b><span class="num mut">${esc(t.base_currency_code)}</span>
-      <small>${esc(t.destination ? t.destination + ' · ' : '')}${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} members · ${t.expense_count} expenses</small></div>`).join('')}</div>
+    <h2>Trips</h2><p class="hint" style="margin:-4px 0 8px">Tap a trip to see its summary, members, advances, expenses, settlements and reports.</p>
+    ${d.trips.map(t => `<div class="card"><div class="item" data-open="${t.id}" role="button" tabindex="0" style="border:0;padding:0 0 8px"><b>${esc(t.name)}${chip(t.status)}</b><span class="num" style="font-size:26px;font-weight:800">›</span>
+      <small>${esc(t.base_currency_code)} · ${esc(t.destination ? t.destination + ' · ' : '')}${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} member${t.member_count === 1 ? "" : "s"} · ${t.expense_count} expense${t.expense_count === 1 ? "" : "s"}</small></div>
+      <div class="acts" style="margin:0"><button class="btn pri" data-open="${t.id}" data-go="summary">Open trip</button><button class="btn" data-open="${t.id}" data-go="advances">Advance</button><button class="btn" data-open="${t.id}" data-go="members">Members</button><button class="btn" data-open="${t.id}" data-go="settle">Settle</button></div></div>`).join('')}
     <h2>Recent transactions</h2><div class="list">${d.recent.map(r => `<div class="item" data-open="${r.trip.id}"><span>${esc(r.text)}</span><span class="amt ${r.kind === 'expense' ? '' : 'pos'}">${money(r.amount, r.trip.base_currency_code, 'symbol')}</span><small>${dmy(r.date)} · ${esc(r.trip.name)} · ${r.kind}</small></div>`).join('') || '<p class="empty">Nothing recorded yet.</p>'}</div>`;
 }
 
@@ -242,7 +244,7 @@ document.addEventListener('click', async e => {
   try {
     const d = t.dataset;
     if (d.act) { if (acts[d.act]) await acts[d.act](); else if (d.act.startsWith('bk-') || d.act === 'legacy-file') await backupAction(d.act); }
-    else if (d.open) { S.view = 'trip'; S.tripId = d.open; S.tab = 'summary'; S.filters = { cat: '', payer: '', q: '' }; await render(); main().scrollTop = 0; }
+    else if (d.open) { S.view = 'trip'; S.tripId = d.open; S.tab = d.go || 'summary'; S.filters = { cat: '', payer: '', q: '' }; await render(); main().scrollTop = 0; }
     else if (d.tab) { S.tab = d.tab; S.filters = { cat: '', payer: '', q: '' }; await render(); main().scrollTop = 0; if (d.tab === 'reports') ratesList(); }
     else if (d.exp) await expenseForm(S.tripId, d.exp);
     else if (d.adv) await advanceForm(S.tripId, d.adv);

@@ -31,7 +31,7 @@ main>*{max-width:860px;margin-left:auto;margin-right:auto}
 .btn:disabled{opacity:.4}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>.grow{flex:1}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}
-.acts .btn{flex:1 1 150px}
+.acts .btn{flex:1 1 130px}
 label.f{display:block;font-size:16px;font-weight:600;margin:0 0 14px}
 label.f>input,label.f>select,label.f>textarea,.inp{display:block;width:100%;margin-top:6px;min-height:56px;padding:10px 12px;font-size:20px;border:2px solid var(--line);border-radius:4px;background:var(--bg)}
 label.f>textarea{min-height:90px}
