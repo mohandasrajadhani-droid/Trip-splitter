@@ -137,13 +137,14 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .bfig svg{display:block;width:100%;overflow:visible}
 .bub{cursor:pointer;transition:transform .55s cubic-bezier(.2,.8,.2,1)}
 .bub circle{transition:r .55s cubic-bezier(.2,.8,.2,1),filter .2s;stroke:rgb(255 255 255/.55);stroke-width:1.5}
-.bub.b-pos circle{fill:var(--pos)}.bub.b-neg circle{fill:var(--neg)}.bub.b-zero circle{fill:var(--zero)}
+.bub circle.fillc{fill-opacity:.62}.bub.b-zero circle.fillc{fill-opacity:.35}
+.bub text{stroke:rgb(0 0 0/.35);stroke-width:2.5px;paint-order:stroke;stroke-linejoin:round}
 .bub circle.ring{fill:none!important;stroke:var(--ink);stroke-width:2;stroke-dasharray:4 4;opacity:.55}
 .bub text{fill:#fff;text-anchor:middle;dominant-baseline:central;pointer-events:none;font-family:inherit}
 .bub .bn{font-weight:600}.bub .ba{font-weight:800;font-variant-numeric:tabular-nums}.bub .bs{opacity:.9;font-weight:600}
 .bub:active circle,.bub:focus-visible circle{filter:brightness(1.12)}
 .bub:focus{outline:none}.bub:focus-visible circle:first-child{stroke:var(--ink);stroke-width:3}
-.blegend{display:flex;gap:16px;justify-content:center;font-size:13px;color:var(--mut);margin-top:6px}
+.blegend{display:flex;gap:16px;justify-content:center;font-size:14px;color:var(--mut);margin-top:6px}.blegend b{font-size:17px;margin-right:2px}
 .blegend i,.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
 .b-pos.dot,.blegend .b-pos{background:var(--pos)}.b-neg.dot,.blegend .b-neg{background:var(--neg)}.b-zero.dot,.blegend .b-zero{background:var(--zero)}
 .blist{margin:6px 0 0;border-top:1px solid var(--line)}
@@ -193,7 +194,7 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 
 /* member photos */
 .av-img{background:var(--pan);overflow:hidden;padding:0}.av-img img{width:100%;height:100%;object-fit:cover;display:block}
-.bub circle.tint{fill-opacity:.62}
+.bub circle.fillc.tint{fill-opacity:.5}
 .mphoto{display:flex;gap:14px;align-items:center;margin:0 0 16px}
 .mphoto .av{width:84px;height:84px;font-size:30px}
 .mphoto .btn{min-height:44px;font-size:15px;padding:0 12px}

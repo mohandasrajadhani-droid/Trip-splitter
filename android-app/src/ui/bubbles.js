@@ -7,6 +7,8 @@ import { S } from './ctx.js';
 
 const last = new Map();            // tripId -> Map(memberId -> {x,y,r}) for smooth transitions
 const seeds = new Map();           // tripId -> layout seed (changed by "Rearrange")
+// One colour per member (kept in member order so a person keeps the same colour); drawn see-through.
+const PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#0aa5a5', '#f032e6', '#9a6324', '#2f7ed8', '#c0392b', '#16a085', '#8e44ad'];
 const MAX_BUBBLES = 40;
 
 export function rearrange(tripId) { seeds.set(tripId, ((seeds.get(tripId) || 0) + 1) % 12); }
@@ -48,7 +50,7 @@ export function bubblePanel(tripId, code, members, opts = {}) {
       ${view === 'bubbles' ? `<button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles" title="Rearrange">⟳</button>` : ''}</div>
     ${view === 'bubbles'
       ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>
-         <div class="blegend"><span><i class="b-pos"></i>to receive</span><span><i class="b-neg"></i>to pay</span><span><i class="b-zero"></i>settled</span></div>`
+         <div class="blegend"><span><b class="pos">+</b> to receive</span><span><b class="neg">−</b> to pay</span><span><b>0</b> settled</span></div>`
       : `<div class="list blist">${members.map(m => `<div class="item" data-mstate="${m.id}" data-trip="${esc(tripId)}" role="button" tabindex="0"><b><i class="dot ${m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero'}"></i>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b>
           <span class="num ${m.balance > 0 ? 'pos' : m.balance < 0 ? 'neg' : 'mut'}" style="font-weight:800">${m.balance > 0 ? '+' : ''}${formatMoney(m.balance, curOf(code), { style: 'symbol', locale: S.prefs.locale })}</span>
           <small>${m.balance > 0 ? 'to receive' : m.balance < 0 ? 'to pay' : 'settled'}</small></div>`).join('')}</div>`}
@@ -79,6 +81,7 @@ export function drawBubbles() {
     if (!placed) { fig.innerHTML = '<p class="empty">Too many members to draw — use List view.</p>'; continue; }
 
     const prev = last.get(tripId) || new Map(), now = new Map();
+    const colorOf = new Map(members.map((m, i) => [m.id, PALETTE[i % PALETTE.length]]));
     const body = placed.map(m => {
       const p = prev.get(m.id) || { x: W / 2, y: H / 2, r: 0 };
       now.set(m.id, { x: m.x, y: m.y, r: m.r });
@@ -97,7 +100,7 @@ export function drawBubbles() {
       return `<g class="bub ${cls}${m.photo ? " hp" : ""}" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" role="button" tabindex="0" aria-label="${esc(label)}"
           style="transform:translate(${p.x}px,${p.y}px)" data-tx="${m.x}" data-ty="${m.y}">
         ${m.photo ? `<clipPath id="cp-${esc(m.id)}"><circle r="${p.r}" data-r="${m.r}"></circle></clipPath><image href="${esc(m.photo)}" x="${-m.r}" y="${-m.r}" width="${2 * m.r}" height="${2 * m.r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp-${esc(m.id)})"></image>` : ''}
-        <circle class="${m.photo ? 'tint' : ''}" r="${p.r}" data-r="${m.r}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
+        <circle class="fillc${m.photo ? ' tint' : ''}" r="${p.r}" data-r="${m.r}" style="fill:${colorOf.get(m.id)}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
         <text class="bn" y="${showStatus ? -m.r * 0.22 : -m.r * 0.12}" style="font-size:${nameFs}px">${esc(name)}</text>
         <text class="ba" y="${showStatus ? m.r * 0.16 : m.r * 0.28}" style="font-size:${amtFs}px">${esc(amt)}</text>
         ${showStatus ? `<text class="bs" y="${m.r * 0.46}" style="font-size:${Math.max(10, Math.min(12.5, m.r * 0.19))}px">${m.org ? 'organiser' : status}</text>` : ''}
