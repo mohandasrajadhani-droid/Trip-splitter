@@ -5,10 +5,10 @@ import { esc, sheet } from './ui.js';
 export const TIPS = {
   home: {
     title: 'Home',
-    short: 'Each person has their own bubble colour. A − amount means they have to pay; + means they get money back. Tap a bubble to see that person’s full statement.',
+    short: 'Balances show who owes you, who you owe and who is settled, with the exact amount. Tap “Settle up” to record a payment, or tap a name to see that person’s full statement.',
     more: [
-      'Tap a trip name in the chips above the bubbles to switch trips.',
-      'Bubble size shows how big the balance is. A pale bubble with no sign means fully settled.',
+      'Tap a trip name in the chips above the balances to switch trips.',
+      'Prefer a picture? Tap “Bubbles” for the bubble chart; bubble size shows how big the balance is. Tap “List” to go back.',
       'Use “Open trip” for all details, or “+ Expense” to add a bill quickly.',
       'Totals of trips in different currencies are kept separate.'
     ]
@@ -22,7 +22,7 @@ export const TIPS = {
       'Tap ⋮ at the top to add a cover photo for the trip, edit the trip, or hear who should pay.',
       'Use the bar at the bottom to move between Home, Expenses, Members, Settle and Reports.',
       'The strip under the four totals shows how much is in Cash, UPI and Bank. Tap “Reconciled” for the check.',
-      'Switch between Bubbles and List with the buttons above the chart.'
+      'Switch between List and Bubbles with the buttons above the balances.'
     ]
   },
   expenses: {
@@ -109,7 +109,7 @@ export const TIPS = {
   },
   voice: {
     title: 'Hear who should pay',
-    short: 'Tap 🔊 above the bubbles (or “Who should pay?” on the Settle tab) and the phone reads out who pays next, who gets money back and the cash in hand. Works offline.',
+    short: 'Tap 🔊 under the balances (or “Who should pay?” on the Settle tab) and the phone reads out who pays next, who gets money back and the cash in hand. Works offline.',
     more: ['Choose English or Malayalam in Settings → Display → Spoken language.', 'Malayalam needs the Malayalam voice installed in the phone’s Text-to-speech settings; the app tells you if it is missing.', 'In a member’s statement, 🔊 reads just that person’s balance.']
   },
   payersIncome: {

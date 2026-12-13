@@ -522,7 +522,7 @@ document.addEventListener('click', async e => {
     else if (d.exp) await expenseForm(S.tripId, d.exp);
     else if (d.adv) await advanceForm(S.tripId, d.adv);
     else if (d.mem) await memberForm(S.tripId, d.mem);
-    else if (d.settle) await settlementForm(S.tripId, d.settle);
+    else if (d.settle) await settlementForm(d.trip || S.tripId, d.settle);
     else if (d.stmt) await openReport('statement', { memberId: d.stmt });
     else if (d.report) await openReport(d.report);
     else if (d.remind) { const { snap, calc } = await S.store.compute(S.tripId); if ((await shareText('Payment reminder', shareTexts(snap, calc).reminder(d.remind))) === 'copied') toast('Copied'); }

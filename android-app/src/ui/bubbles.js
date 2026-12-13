@@ -1,4 +1,4 @@
-// Member balance bubble chart: one bubble per member, area ∝ |net balance| from the ledger,
+// Member balances panel (List by default, optional bubble chart): one bubble per member, area ∝ |net balance| from the ledger,
 // teal = will receive, coral = needs to pay, grey = settled. Deterministic, non-overlapping packing.
 import { formatMoney } from '../core/money.js';
 import { curOf } from '../core/currency.js';
@@ -44,21 +44,53 @@ function compact(minor, cur) {
   return sym + Math.round(v).toLocaleString('en-IN');
 }
 
-/** HTML for the chart panel (SVG drawn after it is in the page, at real pixel size). */
+/** Status of a member's balance in the organiser's words. */
+function statusOf(m) {
+  if (!m.balance) return { text: 'settled', cls: 'st-zero' };
+  if (m.is_organiser) return m.balance > 0 ? { text: 'fund owes you', cls: 'st-pos' } : { text: 'you owe the fund', cls: 'st-neg' };
+  return m.balance < 0 ? { text: 'owes you', cls: 'st-neg' } : { text: 'you owe', cls: 'st-pos' };
+}
+
+/** Friendly panel body when every balance is zero (instead of an empty chart). */
+function emptyState(members) {
+  const active = members.some(m => m.share || m.advances || m.personal || m.paid_in || m.refunds);
+  return `<div class="bempty"><span class="bempty-ic${active ? '' : ' idle'}">${icon(active ? 'check' : 'coins', 30)}</span>
+    <b>${active ? 'All settled up' : 'No balances yet'}</b>
+    <p>${active ? `Nobody owes anything on this trip. ${members.length} member${members.length === 1 ? ' is' : 's are'} square.` : 'Add an advance or an expense and each member’s balance will show here.'}</p></div>`;
+}
+
+/** List view: name, status (owes you / you owe / settled), exact amount, Settle up when outstanding. */
+function balanceList(tripId, code, members) {
+  const cur = curOf(code), rows = members.slice().sort((a, b) => (b.is_organiser ? 1 : 0) - (a.is_organiser ? 1 : 0));
+  return `<div class="blist">${rows.map(m => {
+    const st = statusOf(m), amt = formatMoney(Math.abs(m.balance), cur, { style: 'symbol', locale: S.prefs.locale });
+    const dot = m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero';
+    return `<div class="brow" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}">
+      <button class="bwho" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" aria-label="${esc(`${m.name}${m.is_organiser ? ' (you)' : ''}: ${st.text} ${m.balance ? amt : ''}. Open statement`)}"><i class="dot ${dot}"></i><span class="bnm">${esc(m.name)}</span>${m.is_organiser ? '<span class="chip">you</span>' : ''}</button>
+      <span class="bamt ${m.balance ? '' : 'mut'}">${amt}</span>
+      <span class="bst ${st.cls}">${st.text}</span>
+      <span class="bact">${m.balance && !m.is_organiser ? `<button class="btn bsettle" data-settle="${esc(m.id)}" data-trip="${esc(tripId)}">Settle up</button>` : ''}</span>
+    </div>`; }).join('')}</div>`;
+}
+
+/** HTML for the balances panel. List is the default; Bubbles is an optional view. */
 export function bubblePanel(tripId, code, members, opts = {}) {
-  const view = S.prefs.balanceView || 'bubbles';
+  const view = S.prefs.balanceView === 'bubbles' ? 'bubbles' : 'list';
+  const allZero = members.length > 0 && members.every(m => !m.balance);
+  const speak = `<button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay">${icon('speaker', 22)}</button>`;
+  let body;
+  if (!members.length) body = '<p class="empty">Add members to see their balances here.</p>';
+  else if (allZero) body = emptyState(members);
+  else if (view === 'bubbles') body = `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>
+         <div class="blegend"><span><i class="ld pos"></i>Will receive</span><span><i class="ld neg"></i>Will pay</span><span class="grow"></span>
+           ${speak}<button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles">${icon('shuffle', 22)}</button></div>`;
+  else body = `${balanceList(tripId, code, members)}<div class="row" style="justify-content:flex-end;margin-top:4px">${speak}</div>`;
   return `<section class="bpanel" data-bpanel="${esc(tripId)}" data-code="${esc(code)}">
     ${opts.header || ''}
-    <div class="bhead"><span class="blab">${icon('people', 28)}Member balances</span>
-      <div class="bseg" role="group" aria-label="Balance view"><button data-bview="bubbles" aria-pressed="${view === 'bubbles'}">Bubbles</button><button data-bview="list" aria-pressed="${view === 'list'}">List</button></div>
+    <div class="bhead"><span class="blab">${icon('people', 28)}Balances</span>
+      ${members.length && !allZero ? `<div class="bseg" role="group" aria-label="Balance view"><button data-bview="list" aria-pressed="${view === 'list'}">List</button><button data-bview="bubbles" aria-pressed="${view === 'bubbles'}">Bubbles</button></div>` : ''}
 </div>
-    ${view === 'bubbles'
-      ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>
-         <div class="blegend"><span><i class="ld pos"></i>Will receive</span><span><i class="ld neg"></i>Will pay</span><span class="grow"></span>
-           <button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay">${icon('speaker', 22)}</button><button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles">${icon('shuffle', 22)}</button></div>`
-      : `<div class="row" style="justify-content:flex-end"><button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay">${icon('speaker', 22)}</button></div><div class="list blist">${members.map(m => `<div class="item" data-mstate="${m.id}" data-trip="${esc(tripId)}" role="button" tabindex="0"><b><i class="dot ${m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero'}"></i>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b>
-          <span class="num ${m.balance > 0 ? 'pos' : m.balance < 0 ? 'neg' : 'mut'}" style="font-weight:800">${m.balance > 0 ? '+' : ''}${formatMoney(m.balance, curOf(code), { style: 'symbol', locale: S.prefs.locale })}</span>
-          <small>${m.balance > 0 ? 'to receive' : m.balance < 0 ? 'to pay' : 'settled'}</small></div>`).join('')}</div>`}
+    ${body}
   </section>`;
 }
 
