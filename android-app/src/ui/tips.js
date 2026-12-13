@@ -31,7 +31,7 @@ export const TIPS = {
     more: [
       'Paid by “Common fund” means the organiser paid from the collected money.',
       'If a member paid with their own money, choose their name in “Paid by”; it is credited to them.',
-      'Split: Equal shares it evenly; By units gives weights (0.5 for a child, 2 for a couple); Exact lets you type each person’s amount.',
+      'Split method: Equal shares it evenly; Custom lets you type each person’s amount; Percentage must add up to 100%; Shares gives weights (0.5 for a child, 2 for a couple). The total line turns green when the split matches the bill, and Save checks it.',
       'Untick members who should not share an expense.',
       'Foreign currency: tap the currency button next to the amount, enter the rate and confirm it.',
       'Use the filters to see one category or one payer.',
@@ -115,7 +115,7 @@ export const TIPS = {
   payersIncome: {
     title: 'Several payers, income and default shares',
     short: 'If two people paid one bill, choose Paid by → “Several people…” and type each amount. Money coming back (deposit returned, cashback) is entered as Income at the top of the expense screen; it is credited to the members who share it.',
-    more: ['Give a member a default share in Members (2 for a couple, 3 for a family, 0.5 for a child). New expenses then split “By units” automatically.', 'The Reports tab shows statistics: spending per day, by category and each member’s share.']
+    more: ['Give a member a default share in Members (2 for a couple, 3 for a family, 0.5 for a child). New expenses then split by “Shares” automatically.', 'The Reports tab shows statistics: spending per day, by category and each member’s share.']
   },
   currency: {
     title: 'Spend in another currency',
