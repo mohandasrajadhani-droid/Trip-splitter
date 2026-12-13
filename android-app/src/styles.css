@@ -425,3 +425,56 @@ body.is-start main{padding:0;display:flex}
 h2.optional{font-size:16px;text-transform:uppercase;letter-spacing:.03em;color:var(--mut);margin:22px 0 4px;padding-top:14px;border-top:1px solid var(--line)}
 .srow .pw input.n{padding:4px 5px;font-size:17px}
 @media(max-width:420px){.srow.m-percent{grid-template-columns:30px minmax(0,1fr) 96px 90px}}
+
+/* =====================================================================
+   POLISH (Dec 2026): stronger contrast, calmer spacing, one-hand tap targets.
+   ===================================================================== */
+:root,:root[data-x]{--mut:#BCC7D8;--line:rgb(169 183 202/.26);--card:#121D31;--bg2:#1B2840}
+body{font-size:17px;line-height:1.5}
+main{padding-left:16px;padding-right:16px}
+h2,.sech{margin:30px 0 12px}
+h2{font-size:20px;font-weight:800;letter-spacing:-.01em}
+.sech{font-size:15px;letter-spacing:.05em;color:var(--mut)}.sech .ico{color:var(--ink)}
+.hint{font-size:15px;line-height:1.45}
+.lab,.flab{font-size:14.5px;color:var(--mut)}
+.item small{font-size:15px;color:var(--mut);line-height:1.4}
+.chip{font-size:13px;padding:3px 10px;color:#D6DEEA}
+.card{padding:16px;margin:0 0 14px}
+/* buttons: visible edges, 48px+ everywhere */
+.btn{min-height:52px;border-color:rgb(169 183 202/.34);font-size:17px}
+.btn.ghost{border-color:rgb(169 183 202/.3)}
+.btn.wide{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:0 0 12px;min-height:56px;font-size:18px}
+.btn.sec{background:var(--card)}
+.icon{min-width:48px;min-height:48px}
+.tchips button{min-height:46px;padding:0 18px;font-size:16px;color:#D6DEEA}
+.bseg button{min-height:44px;padding:0 16px;font-size:15px}
+.bre,.blegend .bre{min-width:48px;min-height:48px}
+.rbadge{min-height:40px}
+.tabs button{min-height:64px;font-size:13.5px}
+.tabs button:not([aria-current=true]){color:#9FAEC4}
+/* rows */
+.item{min-height:64px;align-items:center}
+.list .item{padding:14px 16px}
+.trip-item b{font-size:18px}.trip-item .chev{font-size:28px;line-height:1;color:var(--mut);text-align:right}
+.brow{padding:14px 6px;min-height:68px;gap:4px 12px}
+.bwho{font-size:17.5px;min-height:32px}
+.bst{font-size:15px}
+.bamt{font-size:18.5px}
+.bsettle{min-height:44px;padding:0 18px;font-size:15px;border-color:rgb(255 38 128/.6);color:#fff;background:rgb(255 38 128/.14)}
+/* balance panel and summary breathing room */
+.bpanel{padding:16px 14px 14px;margin-bottom:14px}
+.bhead{margin-bottom:6px}
+.ftiles{gap:12px}
+.cta{margin:20px 0 12px}
+.acstrip{margin-top:14px}
+/* expense form */
+.seg.chips span{padding:12px 7px;font-size:14px}
+.srow{min-height:62px}
+.stot{min-height:52px}
+/* summary tiles: label row with a small icon, amount on its own full-width line so it never overflows */
+.ftile{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:6px 10px;padding:14px;min-height:0}
+.ftile .grow{display:contents}
+.ftile .fic{width:32px;height:32px}.ftile .fic svg{width:18px;height:18px}
+.ftile .famt{grid-column:1/-1;font-size:clamp(19px,6vw,26px)}
+.sech>.grow,.sech>span:not(.ico){min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bpanel>.row:last-child{margin-top:0}

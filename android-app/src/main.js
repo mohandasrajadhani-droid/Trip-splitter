@@ -104,15 +104,14 @@ async function homeView() {
   const pick = visible.find(t => t.id === S.homeTrip) || visible.find(t => t.status === 'active') || visible[0] || d.trips[0];
   S.homeTrip = pick.id;
   const { calc: pc, snap: ps } = await S.store.compute(pick.id);
-  const chips = `<div class="tchips" role="tablist">${(visible.length ? visible : d.trips).map(t => `<button role="tab" data-htrip="${t.id}" aria-selected="${t.id === pick.id}">${esc(t.name)}</button>`).join('')}<button data-act="new-trip" aria-label="New trip">＋</button></div>`;
+  const chips = `<div class="tchips" role="tablist">${(visible.length ? visible : d.trips).map(t => `<button role="tab" data-htrip="${t.id}" aria-selected="${t.id === pick.id}">${esc(t.name)}</button>`).join('')}</div>`;
   const panel = bubblePanel(pick.id, pick.base_currency_code, withPhotos(pc.members, ps.members), { header: chips });
-  return `${panel}<div class="acts" style="margin-top:0"><button class="btn pri" data-open="${pick.id}">Open trip</button><button class="btn" data-open="${pick.id}" data-go="settle">Settle up</button></div>
+  return `${panel}<button class="btn pri wide" data-open="${pick.id}">Open ${esc(pick.name)} ›</button>
     <div class="row" style="margin-bottom:6px"><span class="lab grow">${d.totalTrips} trip${d.totalTrips > 1 ? 's' : ''} · ${d.activeTrips} active</span><button class="btn" data-act="new-trip">New trip</button></div>
     ${d.byCurrency.length > 1 ? '<p class="hint" style="margin:4px 0 10px">Totals are kept separate for each currency.</p>' : ''}${groups}
-    <h2>Trips</h2><p class="hint" style="margin:-4px 0 8px">Tap a trip to see its summary, members, advances, expenses, settlements and reports.</p>
-    ${d.trips.filter(t => S.showArchived || t.status !== 'archived').map(t => `<div class="card"><div class="item" data-open="${t.id}" role="button" tabindex="0" style="border:0;padding:0 0 8px"><b>${esc(t.name)}${chip(t.status)}</b><span class="num" style="font-size:26px;font-weight:800">›</span>
-      <small>${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} member${t.member_count === 1 ? "" : "s"} · ${t.expense_count} expense${t.expense_count === 1 ? "" : "s"}</small></div>
-      <div class="acts" style="margin:0"><button class="btn pri" data-open="${t.id}" data-go="summary">Open trip</button><button class="btn" data-open="${t.id}" data-go="advances">Advance</button><button class="btn" data-open="${t.id}" data-go="members">Members</button><button class="btn" data-open="${t.id}" data-go="settle">Settle</button></div></div>`).join('')}
+    <h2>Trips</h2>
+    <div class="list">${d.trips.filter(t => S.showArchived || t.status !== 'archived').map(t => `<div class="item trip-item" data-open="${t.id}" role="button" tabindex="0"><b>${esc(t.name)}${chip(t.status)}</b><span class="chev" aria-hidden="true">›</span>
+      <small>${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${t.member_count} member${t.member_count === 1 ? "" : "s"} · ${t.expense_count} expense${t.expense_count === 1 ? "" : "s"}</small></div>`).join('')}</div>
     ${d.trips.some(t => t.status === 'archived') ? `<div class="acts"><button class="btn ghost" data-act="toggle-archived">${S.showArchived ? 'Hide archived trips' : `Show archived trips (${d.trips.filter(t => t.status === 'archived').length})`}</button></div>` : ''}
     <h2>Recent transactions</h2><div class="list">${d.recent.map(r => `<div class="item" data-open="${r.trip.id}"><span>${esc(r.text)}</span><span class="amt ${r.kind === 'expense' ? '' : 'pos'}">${money(r.amount, r.trip.base_currency_code, 'symbol')}</span><small>${dmy(r.date)} · ${esc(r.trip.name)} · ${r.kind}</small></div>`).join('') || '<p class="empty">Nothing recorded yet.</p>'}</div>`;
 }
@@ -156,7 +155,7 @@ function summaryTab(snap, calc, code) {
   const tile = (ic, label, v, cls) => { const t = m(v); return `<div class="ftile ${cls}"><span class="fic">${icon(ic, 24)}</span><div class="grow"><span class="flab">${label}</span><b class="famt" style="font-size:${fs(t)}px">${t}</b></div></div>`; };
   return `${tripHero(snap.trip)}
     ${bubblePanel(snap.trip.id, code, withPhotos(calc.members, snap.members))}
-    <h2 class="sech">${icon('coins', 30)}<span class="grow">Financial summary</span><button class="rbadge ${calc.reconciled ? 'ok' : 'bad'}" data-act="recon">${icon(calc.reconciled ? 'check' : 'alert', 18)}${calc.reconciled ? 'Reconciled' : 'Check'}</button></h2>
+    <h2 class="sech">${icon('coins', 30)}<span class="grow">Summary</span><button class="rbadge ${calc.reconciled ? 'ok' : 'bad'}" data-act="recon">${icon(calc.reconciled ? 'check' : 'alert', 18)}${calc.reconciled ? 'Reconciled' : 'Check'}</button></h2>
     <div class="ftiles">
       ${tile('wallet', 'Cash in hand', T.cash, T.cash < 0 ? 't-pink' : 't-green')}
       ${tile('receipt', 'Total expenses', T.expenses, 't-blue')}
@@ -167,7 +166,7 @@ function summaryTab(snap, calc, code) {
     <div class="acstrip" aria-label="Fund by account">${icon('card', 28)}
       <span class="acv">${calc.accounts.map(a => `<span><small>${esc(a.name)}</small><b>${m(a.balance)}</b></span>`).join('')}</span></div>
     <button class="cta" data-act="quick-exp">${icon('plus', 30)}Add Expense</button>
-    <div class="acts2"><button class="btn" data-act="add-adv">${icon('down', 20)} Advance</button><button class="btn" data-tab="settle">${icon('scale', 20)} Settle up</button></div>
+    <button class="btn wide sec" data-act="add-adv">${icon('down', 20)} Add advance</button>
     <details class="card more"><summary>More details</summary>
       <div class="grid"><div><span class="lab">Advances</span><b>${m(T.advances)}</b></div><div><span class="lab">From fund</span><b>${m(T.fund_expenses)}</b></div>
         <div><span class="lab">Paid personally</span><b>${m(T.personal_expenses)}</b></div>
