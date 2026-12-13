@@ -7,7 +7,7 @@ import { Store } from './db/store.js';
 import { SCHEMA_VERSION } from './db/schema.js';
 import { CURRENCY_SOURCE, getCurrency, CURRENCIES, curOf } from './core/currency.js';
 import { buildReport, reportCatalog, toCSV, toPDF, shareTexts } from './core/reports.js';
-import { quickExpenseForm, tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
+import { categoriesSheet, quickExpenseForm, tripForm, expenseForm, advanceForm, settlementForm, memberForm, addFromContacts, importPeopleFile, pastePeople, rateForm } from './ui/forms.js';
 import { bubblePanel, drawBubbles, rearrange, watchBubbleResize } from './ui/bubbles.js';
 import { memberStatement } from './core/engine.js';
 import { tipCard, tipsSheet, screenKey } from './ui/tips.js';
@@ -367,6 +367,7 @@ async function speakTrip(tripId) {
 async function settingsView() {
   const v = await appVersion(), st = await S.store.stats();
   return `${await renderBackupScreen()}
+    <h2>Categories</h2><div class="card"><p style="margin-top:0">Add your own expense categories, rename them or delete ones you do not use.</p><div class="acts" style="margin-bottom:0"><button class="btn" data-act="categories">Edit categories</button></div></div>
     <h2>Display</h2><div class="card">
       <label class="f">Money format<select id="pref-style">${[['symbol_code', '₹1,500.00 INR'], ['symbol', '₹1,500.00'], ['code', 'INR 1,500.00']].map(([k, l]) => `<option value="${k}"${S.prefs.style === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="chk"><input type="checkbox" id="pref-tips"${S.prefs.tipsOff ? '' : ' checked'}> Show tips on screens</label>
@@ -404,6 +405,7 @@ const acts = {
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
   'add-rate': () => rateForm(S.tripId),
   help: () => tipsSheet(screenKey()),
+  categories: () => categoriesSheet(),
   'test-voice': () => sayText((S.prefs.speechLang || 'en') === 'ml' ? 'നമസ്കാരം. ട്രിപ്പ് സ്പ്ലിറ്റർ മലയാളത്തിൽ സംസാരിക്കും.' : 'Hello. Trip Splitter will read out who should pay.'),
   'toggle-archived': () => { S.showArchived = !S.showArchived; render(); },
   recurring: () => recurringSheet(),

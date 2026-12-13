@@ -108,7 +108,7 @@ export async function expenseForm(tripId, expenseId) {
         <label class="chk"><input type="checkbox" id="rok"${ex && ex.original_currency_code !== base.code ? ' checked' : ''}> <span id="rokl">I confirm this exchange rate</span></label>
       </div>
       <div class="two"><label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label>
-        <label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option></select></label></div>
+        <label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option><option value="__manage">✎ Edit categories…</option></select></label></div>
       <label class="f">Description<input id="desc" value="${esc(ex?.description || '')}" placeholder="e.g. Breakfast at hotel"></label>
       <label class="f"><span id="payl">Paid by</span><select id="payer"><option value="fund">Common fund</option>${members.map(m => `<option value="${m.id}"${!multi0 && ex?.paid_by_member_id === m.id ? ' selected' : ''}>${esc(m.name)} — own money</option>`).join('')}<option value="multi"${multi0 ? ' selected' : ''}>Several people…</option></select></label>
       <div id="payers" class="card" hidden><div class="lab" style="margin-bottom:6px">How much did each one pay? (${base.code})</div>
@@ -217,12 +217,20 @@ export async function expenseForm(tripId, expenseId) {
       g('all').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => { if (!c.closest('.srow').hidden) c.checked = true; }); update(); };
       g('none').onclick = () => { $$('#rows input[type=checkbox]', el).forEach(c => (c.checked = false)); update(); };
       if (many) g('mq').addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('.srow', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
+      let catPrev = g('cat').value;
       g('cat').addEventListener('change', async e => {
-        if (e.target.value !== '__new') return;
+        if (e.target.value === '__manage') {
+          await categoriesSheet();
+          const fresh = await st().listCategories();
+          const keep = fresh.some(c => c.id === catPrev) ? catPrev : 'cat-other';
+          e.target.innerHTML = fresh.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') + '<option value="__new">+ New category…</option><option value="__manage">✎ Edit categories…</option>';
+          e.target.value = keep; return;
+        }
+        if (e.target.value !== '__new') { catPrev = e.target.value; return; }
         const name = await askText('New category', 'Category name');
         if (!name) { e.target.value = 'cat-other'; return; }
         const id = await st().addCategory(name); cats.push({ id, name });
-        e.target.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(name)}</option>`); e.target.value = id;
+        e.target.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(name)}</option>`); e.target.value = id; catPrev = id;
       });
       g('payer').addEventListener('change', () => { pmSeg(); update(); });
       el.addEventListener('input', update); el.addEventListener('change', update);
@@ -240,7 +248,7 @@ export async function expenseForm(tripId, expenseId) {
         }
         const payer = g('payer').value, kind = radio(el, 'kind') || 'expense';
         const payers = payer === 'multi' ? $$('.py', el).map(i => ({ id: i.dataset.py, v: toMinor(i.value || '0', base.digits) })).filter(x => x.v).map(x => x.id === 'fund' ? { type: 'fund', amount_minor: x.v } : { type: 'member', member_id: x.id, amount_minor: x.v }) : null;
-        return { id: ex?.id, date: g('date').value, category_id: g('cat').value === '__new' ? 'cat-other' : g('cat').value, description: g('desc').value.trim(),
+        return { id: ex?.id, date: g('date').value, category_id: g('cat').value.startsWith('__') ? 'cat-other' : g('cat').value, description: g('desc').value.trim(),
           kind, payers, paid_by_type: payer === 'multi' ? 'multi' : payer === 'fund' ? 'fund' : 'member', paid_by_member_id: ['fund', 'multi'].includes(payer) ? null : payer, payment_mode: radio(el, 'pm') || 'cash',
           reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode, included: inc, units, exact,
           original_amount_minor: amt, original_currency_code: f.oc.code, exchange_rate: g('rate').value.trim(), exchange_rate_date: g('rdate').value,
@@ -500,4 +508,45 @@ export async function quickExpenseForm(tripId) {
     ]
   });
   return h;
+}
+
+// ------------------------------------------------------------------ categories (add, rename, delete)
+export function categoriesSheet() {
+  return new Promise(resolve => {
+    const h = sheet({
+      title: 'Categories',
+      body: `<div class="row"><input id="cnew" class="inp grow" placeholder="New category, e.g. Snacks" style="margin:0"><button type="button" class="btn pri" id="cadd">Add</button></div>
+        <p class="hint" style="margin-top:8px">Tap ✎ to rename. Deleting a category moves its expenses to another one you choose; nothing is lost.</p>
+        <div class="list" id="clist"></div>`,
+      onMount(el, hs) {
+        const draw = async () => {
+          const L = await st().listCategoriesWithUse();
+          $('#clist', el).innerHTML = L.map(c => `<div class="item" style="cursor:default"><b>${esc(c.name)}</b>
+            <span class="row" style="gap:6px;flex-wrap:nowrap"><button type="button" class="btn ghost" style="min-height:44px;padding:0 12px" data-ren="${c.id}" aria-label="Rename ${esc(c.name)}">✎</button>
+            ${c.id === 'cat-other' ? '' : `<button type="button" class="btn ghost" style="min-height:44px;padding:0 12px" data-del="${c.id}" aria-label="Delete ${esc(c.name)}">🗑</button>`}</span>
+            <small>${c.used ? `${c.used} expense${c.used === 1 ? '' : 's'}` : 'not used yet'}${c.id === 'cat-other' ? ' · always kept' : ''}</small></div>`).join('');
+        };
+        const run = async fn => { hs.err(''); try { await fn(); await draw(); } catch (e) { hs.err(e.message); } };
+        $('#cadd', el).onclick = () => run(async () => { const n = $('#cnew', el).value.trim(); if (!n) throw new Error('Type a category name first.'); await st().addCategory(n); $('#cnew', el).value = ''; toast('Category added'); });
+        $('#cnew', el).addEventListener('keydown', e => { if (e.key === 'Enter') $('#cadd', el).click(); });
+        $('#clist', el).addEventListener('click', e => {
+          const r = e.target.closest('[data-ren]'), d = e.target.closest('[data-del]');
+          if (r) run(async () => { const L = await st().listCategories(), c = L.find(x => x.id === r.dataset.ren); const n = await askText('Rename category', 'Category name', c.name); if (n && n !== c.name) { await st().renameCategory(c.id, n); toast('Renamed'); } });
+          if (d) run(async () => {
+            const L = await st().listCategoriesWithUse(), c = L.find(x => x.id === d.dataset.del);
+            let to = 'cat-other';
+            if (c.used) {
+              to = await new Promise(res => { let pick = null; const s2 = sheet({ title: `Move ${c.used} expense${c.used === 1 ? '' : 's'} to…`,
+                body: `<p style="margin-top:0">“${esc(c.name)}” is used by ${c.used} expense${c.used === 1 ? '' : 's'}. Choose where they should go:</p><div class="list">${L.filter(x => x.id !== c.id).map(x => `<div class="item" data-to="${x.id}" role="button"><b>${esc(x.name)}</b><span class="mut">›</span></div>`).join('')}</div>`,
+                onMount(e2) { e2.addEventListener('click', ev => { const it = ev.target.closest('[data-to]'); if (it) { pick = it.dataset.to; s2.close(); } }); }, onClose: () => res(pick) }); });
+              if (!to) return;
+            } else if (!(await confirmDlg(`Delete the category “${c.name}”?`, { ok: 'Delete', danger: true }))) return;
+            const n = await st().deleteCategory(c.id, to); toast(n ? `Deleted; ${n} expense${n === 1 ? '' : 's'} moved` : 'Category deleted');
+          });
+        });
+        draw();
+      },
+      onClose: async () => { await S.refresh(); resolve(); }
+    });
+  });
 }

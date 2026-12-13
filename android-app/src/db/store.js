@@ -71,10 +71,42 @@ export class Store {
   listCategories() { return this.read(d => d.all('SELECT * FROM categories ORDER BY sort_order, name')); }
   async addCategory(name) {
     name = String(name || '').trim(); if (!name) fail('Enter a category name.');
+    if (name.length > 40) fail('Keep the name under 40 letters.');
     return this.tx(async d => {
       const ex = await d.all('SELECT id FROM categories WHERE name = ? COLLATE NOCASE', [name]);
       if (ex.length) return ex[0].id;
       const id = uid(); await d.run('INSERT INTO categories (id, name, is_system, sort_order) VALUES (?,?,0,500)', [id, name]); return id;
+    });
+  }
+
+  /** Categories with how many expenses use each. */
+  listCategoriesWithUse() {
+    return this.read(d => d.all(`SELECT c.*, (SELECT COUNT(*) FROM expenses e WHERE e.category_id=c.id) used FROM categories c ORDER BY c.sort_order, c.name`));
+  }
+  async renameCategory(id, name) {
+    name = String(name || '').trim(); if (!name) fail('Enter a category name.');
+    if (name.length > 40) fail('Keep the name under 40 letters.');
+    return this.tx(async d => {
+      const c = (await d.all('SELECT * FROM categories WHERE id=?', [id]))[0]; if (!c) fail('Category not found.', 'notfound');
+      if ((await d.all('SELECT id FROM categories WHERE name = ? COLLATE NOCASE AND id<>?', [name, id])).length) fail(`A category named “${name}” already exists.`, 'duplicate');
+      await d.run('UPDATE categories SET name=? WHERE id=?', [name, id]);
+      await this._audit(d, null, 'category', id, 'rename', { name: c.name }, { name });
+    });
+  }
+  /** Delete a category; its expenses move to moveTo (default: Other). "Other" itself cannot be deleted. */
+  async deleteCategory(id, moveTo = 'cat-other') {
+    if (id === 'cat-other') fail('“Other” is kept so every expense always has a category.');
+    return this.tx(async d => {
+      const c = (await d.all('SELECT * FROM categories WHERE id=?', [id]))[0]; if (!c) return 0;
+      if (moveTo === id || !(await d.all('SELECT id FROM categories WHERE id=?', [moveTo])).length) fail('Choose another category to move the expenses to.');
+      const n = (await d.run('UPDATE expenses SET category_id=? WHERE category_id=?', [moveTo, id])).changes;
+      // recurring templates that use it
+      for (const r of await d.all('SELECT id, template_json FROM recurring_expenses')) {
+        const t = JSON.parse(r.template_json); if (t.category_id === id) { t.category_id = moveTo; await d.run('UPDATE recurring_expenses SET template_json=? WHERE id=?', [JSON.stringify(t), r.id]); }
+      }
+      await d.run('DELETE FROM categories WHERE id=?', [id]);
+      await this._audit(d, null, 'category', id, 'delete', c, { moved_to: moveTo, expenses: n });
+      return n;
     });
   }
 
