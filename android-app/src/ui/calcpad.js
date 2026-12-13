@@ -22,12 +22,13 @@ export function attachCalc(input, getDigits = () => 2) {
     res.classList.toggle('bad', r == null);
   };
   const finish = () => { if (isExpression(input.value)) { const r = evalAmount(input.value, getDigits()); if (r != null) { input.value = r; fire(); } } showRes(); };
+  let pad = null;
   input.addEventListener('input', showRes);
   input.addEventListener('blur', () => setTimeout(() => { if (!pad || !pad.contains(document.activeElement)) finish(); }, 0));
   if (!on) return { finish };
 
   input.setAttribute('inputmode', 'none');
-  const pad = document.createElement('div'); pad.className = 'calcpad'; pad.hidden = true;
+  pad = document.createElement('div'); pad.className = 'calcpad'; pad.hidden = true;
   pad.innerHTML = KEYS.map(r => r.map(k => `<button type="button" data-k="${k}" class="${'÷×−+'.includes(k) ? 'op' : k === '=' ? 'eq' : ''}" aria-label="${{ '⌫': 'Delete', 'C': 'Clear', '⌨': 'Phone keyboard', '=': 'Equals' }[k] || k}">${k}</button>`).join('')).join('');
   res.after(pad);
   const show = () => { if (input.getAttribute('inputmode') === 'none') pad.hidden = false; };

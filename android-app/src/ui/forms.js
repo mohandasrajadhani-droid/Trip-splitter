@@ -72,6 +72,39 @@ export async function tripForm(tripId) {
 }
 
 // ------------------------------------------------------------------ expense (large entry screen)
+/** Check the split in the expense form: per-member shares, a total line, and whether it is ready to save. */
+function splitCheck(el, mode, conv, inc, base) {
+  const val = (id, cls) => $(`.srow[data-id="${id}"] .${cls}`, el)?.value.trim() || '';
+  const out = { ok: false, pending: false, text: '', error: '', shares: {} };
+  if (!inc.length) return { ...out, text: 'Nobody ticked', error: 'Tick at least one member to share this expense.' };
+  if (!conv) return { ...out, pending: true, text: '—', error: 'Enter the amount.' };
+  const tot = money(conv, base.code, 'symbol');
+  try {
+    if (mode === 'equal') { allocate(conv, inc.map(() => 1)).forEach((v, i) => (out.shares[inc[i]] = v)); return { ...out, ok: true, text: `${tot} ✓` }; }
+    if (mode === 'units') {
+      const w = inc.map(id => parseUnits(val(id, 'u') || '0'));
+      if (w.some(x => x === null)) return { ...out, text: 'Check shares', error: 'Shares must be numbers like 1, 0.5 or 2.' };
+      if (!w.some(x => x > 0)) return { ...out, text: 'No shares yet', error: 'Give at least one ticked member a share above zero.' };
+      allocate(conv, w).forEach((v, i) => (out.shares[inc[i]] = v)); return { ...out, ok: true, text: `${tot} ✓` };
+    }
+    if (mode === 'percent') {
+      const w = inc.map(id => parseUnits(val(id, 'p') || '0'));
+      if (w.some(x => x === null)) return { ...out, text: 'Check %', error: 'Percentages must be numbers like 25 or 33.33.' };
+      const sum = w.reduce((a, b) => a + b, 0), pct = n => `${Number((n / 10000).toFixed(4))}%`;
+      if (sum === 1000000) allocate(conv, w).forEach((v, i) => (out.shares[inc[i]] = v));
+      else inc.forEach((id, i) => (out.shares[id] = Math.round(conv * w[i] / 1000000)));
+      if (sum === 1000000) return { ...out, ok: true, text: `100% · ${tot} ✓` };
+      const d = 1000000 - sum;
+      return { ...out, text: `${pct(sum)} · ${d > 0 ? pct(d) + ' left' : pct(-d) + ' too much'}`, error: `Percentages add up to ${pct(sum)}. They must add up to exactly 100%.` };
+    }
+    let s = 0; inc.forEach(id => { const v = toMinor(val(id, 'x') || '0', base.digits); out.shares[id] = v ?? 0; s += v ?? 0; });
+    if (inc.some(id => toMinor(val(id, 'x') || '0', base.digits) === null)) return { ...out, text: 'Check amounts', error: 'Check the custom amounts.' };
+    if (s === conv) return { ...out, ok: true, text: `${money(s, base.code, 'symbol')} of ${tot} ✓` };
+    const d = conv - s;
+    return { ...out, text: `${money(s, base.code, 'symbol')} of ${tot} · ${money(Math.abs(d), base.code, 'symbol')} ${d > 0 ? 'left' : 'too much'}`, error: `Custom amounts add up to ${money(s, base.code)}, but the bill is ${tot}. ${d > 0 ? 'Assign' : 'Remove'} ${money(Math.abs(d), base.code)}.` };
+  } catch { return { ...out, text: '—', error: 'Check the split.' }; }
+}
+
 export async function expenseForm(tripId, expenseId) {
   const { snap } = await st().compute(tripId);
   const trip = snap.trip, base = getCurrency(trip.base_currency_code), members = snap.members;
@@ -95,10 +128,14 @@ export async function expenseForm(tripId, expenseId) {
   const payAmt = {}; for (const p of ex?.payers || []) payAmt[p.payer_type === 'fund' ? 'fund' : p.member_id] = minorToDecimal(p.amount_minor, base.digits);
   const payModes = [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']];
   const many = members.length > 12;
+  // Percentage is stored as shares (units) that add up to 100, so an expense saved that way reopens as Percentage.
+  const unitTotal = ex?.split_mode === 'units' ? ex.shares.reduce((a, x) => a + (parseUnits(x.units ?? '0') ?? 0), 0) : 0;
+  const pctOf = {}; if (unitTotal === 1000000) for (const x of ex.shares) pctOf[x.member_id] = x.units;
+  const sm0 = unitTotal === 1000000 ? 'percent' : ex?.split_mode || (weighted ? 'units' : 'equal');
 
   const h = sheet({
     title: ex ? (kind0 === 'income' ? 'Edit income' : 'Edit expense') : 'Add expense',
-    body: `<div id="kindw">${seg('kind', [['expense', 'Expense (money spent)'], ['income', 'Income (money received)']], kind0)}</div>
+    body: `<label class="f" for="desc" style="margin-top:0">What was it for?</label><input id="desc" class="inp" value="${esc(ex?.description || '')}" placeholder="e.g. Breakfast at hotel" style="margin-bottom:12px">
       <div class="row" style="justify-content:space-between"><label class="f" for="amt" style="margin:0">Amount</label><button type="button" class="btn ghost" id="tipsb" style="min-height:40px">💡 Tips</button></div>
       <div class="amount-box"><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0" value="${ex ? esc(minorToDecimal(ex.original_amount_minor, f.oc.digits)) : ''}" ${ex ? '' : 'autofocus'} aria-label="Amount"><button type="button" class="cur" id="ocb" aria-label="Expense currency"></button></div>
       <p class="hint" id="amth"></p>
@@ -109,26 +146,30 @@ export async function expenseForm(tripId, expenseId) {
         <p style="font-size:20px;font-weight:800;margin:4px 0" id="fxres"></p>
         <label class="chk"><input type="checkbox" id="rok"${ex && ex.original_currency_code !== base.code ? ' checked' : ''}> <span id="rokl">I confirm this exchange rate</span></label>
       </div>
-      <div class="two"><label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label>
-        <label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option><option value="__manage">✎ Edit categories…</option></select></label></div>
-      <label class="f">Description<input id="desc" value="${esc(ex?.description || '')}" placeholder="e.g. Breakfast at hotel"></label>
+      <div class="f" style="margin:6px 0 0">Split method</div>${seg('sm', [['equal', 'Equal'], ['exact', 'Custom'], ['percent', 'Percentage'], ['units', 'Shares']], sm0).replace('class="seg"', 'class="seg chips"')}
+      ${!ex && weighted ? '<p class="hint" style="margin-top:-6px">Using each member’s default share (set in Members). Choose Equal to ignore them.</p>' : ''}
       <label class="f"><span id="payl">Paid by</span><select id="payer"><option value="fund">Common fund</option>${members.map(m => `<option value="${m.id}"${!multi0 && ex?.paid_by_member_id === m.id ? ' selected' : ''}>${esc(m.name)} — own money</option>`).join('')}<option value="multi"${multi0 ? ' selected' : ''}>Several people…</option></select></label>
       <div id="payers" class="card" hidden><div class="lab" style="margin-bottom:6px">How much did each one pay? (${base.code})</div>
         ${[{ id: 'fund', name: 'Common fund' }, ...members].map(m => `<label class="prow"><span>${esc(m.name)}</span><input class="n py" data-py="${m.id}" inputmode="decimal" placeholder="0" value="${esc(payAmt[m.id] || '')}" aria-label="Paid by ${esc(m.name)}"></label>`).join('')}
         <p id="pymsg" style="font-weight:700;margin:8px 0 0"></p></div>
       <div class="f" style="margin-bottom:0">Payment mode</div><div id="pmw">${seg('pm', payModes, ex?.payment_mode || last.mode || 'cash')}</div>
-      <details${ex?.reference || ex?.notes ? ' open' : ''}><summary style="min-height:44px;font-weight:600">Reference and notes</summary>
-        <label class="f">Transaction reference<input id="ref" value="${esc(ex?.reference || '')}" placeholder="UPI / bill number"></label>
-        <label class="f">Notes<textarea id="notes">${esc(ex?.notes || '')}</textarea></label></details>
-      <div class="f" style="margin:10px 0 0">Split</div>${seg('sm', [['equal', 'Equal'], ['units', 'By units'], ['exact', 'Exact']], ex?.split_mode || (weighted ? 'units' : 'equal'))}
-      ${!ex && weighted ? '<p class="hint" style="margin-top:-6px">Using each member’s default share (set in Members). Choose Equal to ignore them.</p>' : ''}
-      <div class="row" style="margin-bottom:6px"><button type="button" class="btn ghost" id="all">All</button><button type="button" class="btn ghost" id="none">None</button>${many ? '<input id="mq" class="inp grow" placeholder="Find member" style="margin:0;min-height:52px">' : ''}</div>
+      <div class="row" style="margin:6px 0 6px"><span class="f grow" style="margin:0">Split between</span><button type="button" class="btn ghost" id="all">All</button><button type="button" class="btn ghost" id="none">None</button></div>
+      ${many ? '<input id="mq" class="inp" placeholder="Find member" style="margin:0 0 6px;min-height:52px">' : ''}
       <div id="rows">${members.map(m => `<label class="srow" data-id="${m.id}" data-n="${esc(m.name.toLowerCase())}"><input type="checkbox" value="${m.id}"${f.inc.has(m.id) ? ' checked' : ''}><span>${esc(m.name)}</span>
-        <span class="mu"><input class="n u" inputmode="decimal" value="${esc(unitsOf[m.id] ?? '1')}" aria-label="Units for ${esc(m.name)}"><input class="n x" inputmode="decimal" value="${esc(exactOf[m.id] ?? '')}" placeholder="0" aria-label="Amount for ${esc(m.name)}"></span><output></output></label>`).join('')}</div>
-      <p id="smsg" style="font-weight:700;margin:10px 0"></p>
-      <h2>Repeat</h2><div id="rep"></div>
-      <h2>Receipts</h2><div class="thumbs" id="thumbs"></div>
-      <div class="row"><button type="button" class="btn grow" id="cam">Take photo</button><button type="button" class="btn grow" id="gal">Choose photo</button></div>`,
+        <span class="mu"><input class="n u" inputmode="decimal" value="${esc(unitsOf[m.id] ?? '1')}" aria-label="Shares for ${esc(m.name)}"><input class="n x" inputmode="decimal" value="${esc(exactOf[m.id] ?? '')}" placeholder="0" aria-label="Amount for ${esc(m.name)}"><span class="pw"><input class="n p" inputmode="decimal" value="${esc(pctOf[m.id] ?? '')}" placeholder="0" aria-label="Percent for ${esc(m.name)}"><i>%</i></span></span><output></output></label>`).join('')}</div>
+      <div class="stot" id="stot" aria-live="polite"><span id="stotl">Total</span><b id="stotv"></b></div>
+      <p class="hint" id="smsg" style="margin:4px 0 0"></p>
+      <h2 class="optional">Optional details</h2>
+      <div class="two"><label class="f">Category<select id="cat">${cats.map(c => `<option value="${c.id}"${(ex?.category_id || last.cat || 'cat-food') === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ New category…</option><option value="__manage">✎ Edit categories…</option></select></label>
+        <label class="f">Date<input type="date" id="date" value="${esc(ex?.date || todayIso())}"></label></div>
+      <label class="f">Notes<textarea id="notes" placeholder="Anything to remember about this bill">${esc(ex?.notes || '')}</textarea></label>
+      <div class="f" style="margin-bottom:6px">Receipt</div><div class="thumbs" id="thumbs"></div>
+      <div class="row"><button type="button" class="btn grow" id="cam">Take photo</button><button type="button" class="btn grow" id="gal">Choose photo</button></div>
+      <details${ex?.reference || kind0 === 'income' ? ' open' : ''} style="margin-top:12px"><summary style="min-height:44px;font-weight:600">More: reference, income, repeat</summary>
+        <label class="f">Transaction reference<input id="ref" value="${esc(ex?.reference || '')}" placeholder="UPI / bill number"></label>
+        <div class="f" style="margin-bottom:0">Type</div><div id="kindw">${seg('kind', [['expense', 'Expense (money spent)'], ['income', 'Income (money received)']], kind0)}</div>
+        <div class="f" style="margin-bottom:0">Repeat</div><div id="rep"></div>
+      </details>`,
     onMount(el, hs) {
       const g = id => $('#' + id, el);
       const pmSeg = () => {
@@ -165,22 +206,17 @@ export async function expenseForm(tripId, expenseId) {
           g('pymsg').textContent = f.oc.code !== base.code ? `Several payers works with ${base.code} amounts only.` : d0 ? (d0 > 0 ? `${money(d0, base.code)} still to assign` : `${money(-d0, base.code)} too much`) : 'Amounts match the bill ✓';
         }
         const { amt, mode, conv } = read();
-        $$('.srow', el).forEach(r => { r.className = 'srow m-' + mode + (r.querySelector('input[type=checkbox]').checked ? '' : ' off'); const u = $('.u', r), x = $('.x', r); u.hidden = mode !== 'units'; x.hidden = mode !== 'exact'; $('.mu', r).hidden = mode === 'equal'; });
+        $$('.srow', el).forEach(r => { r.className = 'srow m-' + mode + (r.querySelector('input[type=checkbox]').checked ? '' : ' off'); $('.u', r).hidden = mode !== 'units'; $('.x', r).hidden = mode !== 'exact'; $('.pw', r).hidden = mode !== 'percent'; $('.mu', r).hidden = mode === 'equal'; });
         if (f.oc.code !== base.code) {
           g('fxres').textContent = conv ? `= ${money(conv, base.code)}` : amt ? 'Enter the rate' : '';
           g('rokl').textContent = parseRate(g('rate').value) ? `I confirm 1 ${f.oc.code} = ${parseRate(g('rate').value).text} ${base.code}` : 'I confirm this exchange rate';
         }
         const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value);
-        let shares = {}, msg = `${inc.length} of ${members.length} sharing`;
-        try {
-          if (conv && inc.length) {
-            if (mode === 'equal') allocate(conv, inc.map(() => 1)).forEach((v, i) => (shares[inc[i]] = v));
-            else if (mode === 'units') { const w = inc.map(id => parseUnits($(`.srow[data-id="${id}"] .u`, el).value || '0') ?? 0); if (w.some(x => x > 0)) allocate(conv, w).forEach((v, i) => (shares[inc[i]] = v)); }
-            else { let s = 0; inc.forEach(id => { const v = toMinor($(`.srow[data-id="${id}"] .x`, el).value || '0', base.digits) || 0; shares[id] = v; s += v; }); const d = conv - s; msg += d ? (d > 0 ? ` · ${money(d, base.code)} left to assign` : ` · ${money(-d, base.code)} too much`) : ' · amounts match ✓'; }
-          }
-        } catch { /* incomplete input */ }
-        if (mode === 'units') msg += ' · units like 1, 0.5 (child), 2 (couple)';
-        g('smsg').textContent = msg;
+        const v = splitCheck(el, mode, conv, inc, base);
+        g('smsg').textContent = `${inc.length} of ${members.length} sharing` + (mode === 'units' ? ' · shares like 1, 0.5 (child), 2 (couple)' : '');
+        g('stotl').textContent = mode === 'percent' ? 'Total percentage' : 'Split total';
+        g('stotv').textContent = v.text; g('stot').className = 'stot ' + (v.ok ? 'ok' : v.pending ? '' : 'bad');
+        const shares = v.shares;
         $$('.srow', el).forEach(r => { const id = r.dataset.id; r.querySelector('output').textContent = inc.includes(id) ? (shares[id] !== undefined ? money(shares[id], base.code, 'symbol') : '—') : 'excluded'; });
       };
       const drawThumbs = async () => {
@@ -235,6 +271,10 @@ export async function expenseForm(tripId, expenseId) {
         e.target.insertAdjacentHTML('afterbegin', `<option value="${id}">${esc(name)}</option>`); e.target.value = id; catPrev = id;
       });
       g('payer').addEventListener('change', () => { pmSeg(); update(); });
+      const evenPct = () => { const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value); if (!inc.length || inc.some(id => $(`.srow[data-id="${id}"] .p`, el).value.trim())) return;
+        allocate(10000, inc.map(() => 1)).forEach((u, i) => { $(`.srow[data-id="${inc[i]}"] .p`, el).value = String(u / 100); }); };
+      el.addEventListener('change', e => { if (e.target.name === 'sm' && e.target.value === 'percent') { evenPct(); update(); } });
+      if (sm0 === 'percent' && !ex) evenPct();
       el.addEventListener('input', update); el.addEventListener('change', update);
       if (ex) g('payer').value = multi0 ? 'multi' : ex.paid_by_type === 'fund' ? 'fund' : ex.paid_by_member_id;
       pmSeg(); if (ex) { const r = $(`input[name=pm][value="${ex.payment_mode}"]`, el); if (r) r.checked = true; }
@@ -244,16 +284,18 @@ export async function expenseForm(tripId, expenseId) {
         const { amt, mode } = read();
         if (!amt) throw new Error(`Enter the amount (${f.oc.digits} decimal places for ${f.oc.code}).`);
         const inc = $$('#rows input[type=checkbox]:checked', el).map(c => c.value);
+        const chk = splitCheck(el, mode, read().conv, inc, base);
+        if (!chk.ok) throw new Error(chk.error || 'Check the split before saving.');
         const units = {}, exact = {};
         for (const id of inc) {
-          units[id] = $(`.srow[data-id="${id}"] .u`, el).value.trim() || '1';
+          units[id] = mode === 'percent' ? ($(`.srow[data-id="${id}"] .p`, el).value.trim() || '0') : ($(`.srow[data-id="${id}"] .u`, el).value.trim() || '1');
           if (mode === 'exact') { const v = toMinor($(`.srow[data-id="${id}"] .x`, el).value || '0', base.digits); if (v === null) throw new Error('Check the exact amounts.'); exact[id] = v; }
         }
         const payer = g('payer').value, kind = radio(el, 'kind') || 'expense';
         const payers = payer === 'multi' ? $$('.py', el).map(i => ({ id: i.dataset.py, v: toMinor(i.value || '0', base.digits) })).filter(x => x.v).map(x => x.id === 'fund' ? { type: 'fund', amount_minor: x.v } : { type: 'member', member_id: x.id, amount_minor: x.v }) : null;
         return { id: ex?.id, date: g('date').value, category_id: g('cat').value.startsWith('__') ? 'cat-other' : g('cat').value, description: g('desc').value.trim(),
           kind, payers, paid_by_type: payer === 'multi' ? 'multi' : payer === 'fund' ? 'fund' : 'member', paid_by_member_id: ['fund', 'multi'].includes(payer) ? null : payer, payment_mode: radio(el, 'pm') || 'cash',
-          reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode, included: inc, units, exact,
+          reference: g('ref').value.trim(), notes: g('notes').value.trim(), split_mode: mode === 'percent' ? 'units' : mode, included: inc, units, exact,
           original_amount_minor: amt, original_currency_code: f.oc.code, exchange_rate: g('rate').value.trim(), exchange_rate_date: g('rdate').value,
           exchange_rate_source: f.source, rate_approved: g('rok').checked,
           _repeat: g('repon')?.checked ? { frequency: g('repf').value, end_date: g('repend').value || null } : null };

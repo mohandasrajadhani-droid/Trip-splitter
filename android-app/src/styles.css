@@ -412,3 +412,16 @@ body.is-start main{padding:0;display:flex}
 .bempty b{display:block;font-size:19px}.bempty p{color:var(--mut);margin:6px auto 0;max-width:30ch;font-size:15px}
 .bempty-ic.idle{background:var(--bg2,var(--pan));color:var(--mut)}
 .blab{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* expense form: split method chips, percent input, total line */
+.seg.chips{display:flex;flex-wrap:wrap;gap:8px;border:0;background:none;border-radius:0;overflow:visible;padding:0}
+.seg.chips label{flex:1 1 auto;min-width:0}
+.seg.chips{gap:5px}.seg.chips span{padding:10px 7px;border:1px solid var(--line);border-radius:22px;font-size:13.5px;background:var(--bg2,var(--pan));white-space:nowrap}
+.pw{display:flex;align-items:center;gap:4px}.pw i{font-style:normal;font-weight:700;color:var(--mut)}
+.stot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;font-weight:700}
+.stot b{font-variant-numeric:tabular-nums;text-align:right}
+.stot.ok{border-color:var(--good)}.stot.ok b{color:var(--good)}
+.stot.bad{border-color:var(--red)}.stot.bad b{color:var(--red)}
+h2.optional{font-size:16px;text-transform:uppercase;letter-spacing:.03em;color:var(--mut);margin:22px 0 4px;padding-top:14px;border-top:1px solid var(--line)}
+.srow .pw input.n{padding:4px 5px;font-size:17px}
+@media(max-width:420px){.srow.m-percent{grid-template-columns:30px minmax(0,1fr) 96px 90px}}
