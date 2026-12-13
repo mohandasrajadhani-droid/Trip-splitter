@@ -210,3 +210,14 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .hbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .hbt{display:block;height:16px;background:var(--pan);border-radius:8px;overflow:hidden}.hbt i{display:block;height:100%;border-radius:8px}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;align-items:center;min-height:56px;border-bottom:1px solid var(--line);font-size:18px}.prow input.n{min-height:48px;font-size:19px;padding:4px 8px;border:2px solid var(--line);border-radius:4px;width:100%;background:var(--bg)}
+/* calculator keypad */
+.calcres{margin:-2px 0 6px;text-align:right;font-size:22px;font-weight:800;color:var(--mut);font-variant-numeric:tabular-nums;min-height:0}
+.calcres:empty{display:none}
+.calcres.bad{color:var(--red)}
+.calcpad{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 14px;user-select:none;-webkit-user-select:none}
+.calcpad[hidden]{display:none}
+.calcpad button{min-height:56px;font-size:26px;font-weight:600;border:0;border-radius:8px;background:var(--pan);color:var(--ink);touch-action:manipulation}
+.calcpad button:active{filter:brightness(.85)}
+.calcpad button.op{background:var(--line);font-size:28px}
+.calcpad button.eq{grid-column:span 2;background:var(--ink);color:var(--bg);font-size:28px}
+.calcpad button[data-k="C"],.calcpad button[data-k="⌨"]{font-size:20px}

@@ -371,6 +371,7 @@ async function settingsView() {
     <h2>Display</h2><div class="card">
       <label class="f">Money format<select id="pref-style">${[['symbol_code', '₹1,500.00 INR'], ['symbol', '₹1,500.00'], ['code', 'INR 1,500.00']].map(([k, l]) => `<option value="${k}"${S.prefs.style === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="chk"><input type="checkbox" id="pref-tips"${S.prefs.tipsOff ? '' : ' checked'}> Show tips on screens</label>
+      <label class="chk"><input type="checkbox" id="pref-calc"${S.prefs.calcOff ? '' : ' checked'}> Calculator keypad for amounts</label>
       <div class="acts"><button class="btn ghost" data-act="tips-reset">Show all tips again</button></div>
       <label class="f">Spoken language (🔊 Who should pay?)<select id="pref-speech"><option value="en"${(S.prefs.speechLang || 'en') === 'en' ? ' selected' : ''}>English</option><option value="ml"${S.prefs.speechLang === 'ml' ? ' selected' : ''}>മലയാളം (Malayalam)</option></select></label>
       <div class="acts"><button class="btn ghost" data-act="test-voice">Test voice</button></div>
@@ -447,6 +448,7 @@ document.addEventListener('change', async e => {
   if (id === 'f-cat') { S.filters.cat = e.target.value; render(); } else if (id === 'f-payer') { S.filters.payer = e.target.value; render(); }
   else if (['bk-en', 'bk-hour', 'bk-keep'].includes(id)) await saveAutoSettings().catch(ex => alertDlg(ex.message));
   else if (id === 'pref-speech') { S.prefs = { ...S.prefs, speechLang: e.target.value }; await S.store.setSetting('prefs', S.prefs); toast(e.target.value === 'ml' ? 'Malayalam voice selected' : 'English voice selected'); }
+  else if (id === 'pref-calc') { S.prefs = { ...S.prefs, calcOff: !e.target.checked }; await S.store.setSetting('prefs', S.prefs); toast(e.target.checked ? 'Calculator keypad on' : 'Phone keyboard for amounts'); }
   else if (id === 'pref-tips') { S.prefs = { ...S.prefs, tipsOff: !e.target.checked }; await S.store.setSetting('prefs', S.prefs); toast(e.target.checked ? 'Tips on' : 'Tips off'); }
   else if (id === 'pref-style' || id === 'pref-locale') { S.prefs = { ...S.prefs, style: $('#pref-style').value, locale: $('#pref-locale').value }; await S.store.setSetting('prefs', S.prefs); toast('Display saved'); }
 });

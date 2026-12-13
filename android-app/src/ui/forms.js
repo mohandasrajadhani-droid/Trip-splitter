@@ -6,6 +6,8 @@ import { getCurrency, searchCurrencies, curOf } from '../core/currency.js';
 import { captureReceipt, receiptSrc, deleteReceiptFiles, shareReceipt, pickContact, canPickContact, pickFile, photoUrl, savePhotoBase64, captureMemberPhoto, deletePhotoFiles } from '../platform/platform.js';
 import { parseVcf, chatTextFromBytes, peopleFromText } from '../core/importers.js';
 import { tipsSheet } from './tips.js';
+import { attachCalc } from './calcpad.js';
+import { amountText } from '../core/calc.js';
 
 const st = () => S.store;
 const curLabel = c => `${c.code} · ${c.name} (${c.symbol}, ${c.digits} decimals)`;
@@ -146,7 +148,7 @@ export async function expenseForm(tripId, expenseId) {
         }
       };
       const read = () => {
-        const amt = toMinor(g('amt').value, f.oc.digits), mode = radio(el, 'sm');
+        const amt = toMinor(amountText(g('amt').value, f.oc.digits), f.oc.digits), mode = radio(el, 'sm');
         let conv = null;
         if (amt && f.oc.code !== base.code) { const r = parseRate(g('rate').value); conv = r ? convertMinor(amt, f.oc.digits, r, base.digits) : null; }
         else conv = amt;
@@ -159,7 +161,7 @@ export async function expenseForm(tripId, expenseId) {
         $('h1', el.closest('.sheet') || el).textContent = ex ? (isInc ? 'Edit income' : 'Edit expense') : (isInc ? 'Add income' : 'Add expense');
         g('payers').hidden = g('payer').value !== 'multi';
         if (g('payer').value === 'multi') {
-          const tot = toMinor(g('amt').value, f.oc.digits) || 0, sum = $$('.py', el).reduce((a, i) => a + (toMinor(i.value || '0', base.digits) || 0), 0), d0 = tot - sum;
+          const tot = toMinor(amountText(g('amt').value, f.oc.digits), f.oc.digits) || 0, sum = $$('.py', el).reduce((a, i) => a + (toMinor(i.value || '0', base.digits) || 0), 0), d0 = tot - sum;
           g('pymsg').textContent = f.oc.code !== base.code ? `Several payers works with ${base.code} amounts only.` : d0 ? (d0 > 0 ? `${money(d0, base.code)} still to assign` : `${money(-d0, base.code)} too much`) : 'Amounts match the bill ✓';
         }
         const { amt, mode, conv } = read();
@@ -236,6 +238,7 @@ export async function expenseForm(tripId, expenseId) {
       el.addEventListener('input', update); el.addEventListener('change', update);
       if (ex) g('payer').value = multi0 ? 'multi' : ex.paid_by_type === 'fund' ? 'fund' : ex.paid_by_member_id;
       pmSeg(); if (ex) { const r = $(`input[name=pm][value="${ex.payment_mode}"]`, el); if (r) r.checked = true; }
+      attachCalc(g('amt'), () => f.oc.digits);
       showCur(); update(); drawThumbs();
       hs.collect = () => {
         const { amt, mode } = read();
@@ -320,7 +323,8 @@ export async function advanceForm(tripId, advanceId) {
       <div class="f" style="margin-bottom:0">Received by</div>${seg('pm', [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']], a?.account_kind || 'cash')}
       <label class="f">Note<input id="note" value="${esc(a?.note || '')}" placeholder="e.g. Top-up"></label>`,
     onMount(el, h) {
-      const upd = () => { if (a) return; const n = $$('#who input:checked', el).length, v = toMinor($('#amt', el).value, base.digits) || 0; $('#tot', el).textContent = n ? `${n} member${n > 1 ? 's' : ''} × ${money(v, base.code)} = ${money(v * n, base.code)}` : 'Tick the members who paid this amount.'; };
+      const upd = () => { if (a) return; const n = $$('#who input:checked', el).length, v = toMinor(amountText($('#amt', el).value, base.digits), base.digits) || 0; $('#tot', el).textContent = n ? `${n} member${n > 1 ? 's' : ''} × ${money(v, base.code)} = ${money(v * n, base.code)}` : 'Tick the members who paid this amount.'; };
+      attachCalc($('#amt', el), () => base.digits);
       el.addEventListener('input', upd); el.addEventListener('change', upd); upd();
       if (!a) $('#all', el).onclick = () => { const boxes = $$('#who input', el).filter(c => !c.closest('label').hidden), all = boxes.every(c => c.checked); boxes.forEach(c => (c.checked = !all)); upd(); };
       if (many && !a) $('#mq', el).addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); $$('#who label', el).forEach(r => (r.hidden = !!q && !r.dataset.n.includes(q))); });
@@ -328,7 +332,7 @@ export async function advanceForm(tripId, advanceId) {
     actions: [
       ...(a ? [{ label: 'Delete', cls: 'danger', onClick: async h => { if (!(await confirmDlg(`Delete this advance of ${money(a.amount_minor, base.code)} from ${a.member_name}?`, { ok: 'Delete', danger: true }))) return; await st().deleteAdvance(a.id); h.close(); await S.refresh(); toast('Advance deleted'); } }] : []),
       { label: 'Save', cls: 'pri', onClick: async h => {
-        const el = h.el, amount = toMinor($('#amt', el).value, base.digits);
+        const el = h.el, amount = toMinor(amountText($('#amt', el).value, base.digits), base.digits);
         if (!amount || amount <= 0) throw new Error(`Enter an amount above zero (${base.digits} decimals for ${base.code}).`);
         const ids = a ? [$('#mid', el).value] : $$('#who input:checked', el).map(c => c.value);
         if (!ids.length) throw new Error('Tick at least one member.');
@@ -357,12 +361,13 @@ export async function settlementForm(tripId, memberId) {
       <div class="f" style="margin-bottom:0">Mode</div>${seg('pm', [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']], 'upi')}
       <label class="f">Note<input id="note"></label>`,
     onMount(el) {
-      const upd = () => { const v = toMinor($('#amt', el).value, base.digits) || 0, d = radio(el, 'dir'); const due = d === dir0 ? full : 0;
+      const upd = () => { const v = toMinor(amountText($('#amt', el).value, base.digits), base.digits) || 0, d = radio(el, 'dir'); const due = d === dir0 ? full : 0;
         $('#kind', el).textContent = !v ? '' : v === due ? 'Full settlement' : v < due ? `Part payment — ${money(due - v, base.code)} will remain` : `More than the balance by ${money(v - due, base.code)}`; };
+      attachCalc($('#amt', el), () => base.digits);
       el.addEventListener('input', upd); el.addEventListener('change', upd); upd();
     },
     actions: [{ label: 'Save', cls: 'pri', onClick: async h => {
-      const el = h.el, amount = toMinor($('#amt', el).value, base.digits), d = radio(el, 'dir');
+      const el = h.el, amount = toMinor(amountText($('#amt', el).value, base.digits), base.digits), d = radio(el, 'dir');
       if (!amount || amount <= 0) throw new Error('Enter an amount above zero.');
       const due = d === dir0 ? full : 0;
       if (amount > due && !(await confirmDlg(`This is ${money(amount - due, base.code)} more than the current balance. ${d === 'member_to_organiser' ? `${m.name} will then be owed a refund.` : `${m.name} will then owe money.`} Save anyway?`, { ok: 'Save anyway' }))) return;
@@ -493,10 +498,11 @@ export async function quickExpenseForm(tripId) {
       <label class="f">What was it for?<input id="desc" placeholder="e.g. Tea, Diesel"></label>
       <label class="f">Paid by<select id="payer"><option value="fund">Common fund</option>${members.map(m => `<option value="${m.id}"${last.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
       <p class="hint">Shared by all ${members.length} member${members.length === 1 ? '' : 's'}${members.some(m => (m.default_units || '1') !== '1') ? ' using their default shares' : ' equally'}. Use “More options” for other splits, currency or a receipt.</p>`,
+    onMount(el) { attachCalc($('#amt', el), () => base.digits); },
     actions: [
       { label: 'More options', onClick: async h => { h.close(); await expenseForm(tripId); } },
       { label: 'Save', cls: 'pri', onClick: async h => {
-        const el = h.el, amt = toMinor($('#amt', el).value, base.digits), payer = $('#payer', el).value;
+        const el = h.el, amt = toMinor(amountText($('#amt', el).value, base.digits), base.digits), payer = $('#payer', el).value;
         if (!amt) throw new Error('Enter the amount.');
         await st().saveExpense(tripId, { date: todayIso(), description: $('#desc', el).value.trim(), category_id: last.cat || 'cat-other',
           paid_by_type: payer === 'fund' ? 'fund' : 'member', paid_by_member_id: payer === 'fund' ? null : payer, payment_mode: last.mode || 'cash',
