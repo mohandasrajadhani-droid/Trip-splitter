@@ -36,9 +36,11 @@ android {
         if (hasReleaseKey) {
             release {
                 storeFile file(ksPath)
-                storePassword System.getenv('TS_KEYSTORE_PASSWORD') ?: ksProps.getProperty('storePassword')
-                keyAlias System.getenv('TS_KEY_ALIAS') ?: ksProps.getProperty('keyAlias')
-                keyPassword System.getenv('TS_KEY_PASSWORD') ?: ksProps.getProperty('keyPassword')
+                def storePw = System.getenv('TS_KEYSTORE_PASSWORD') ?: ksProps.getProperty('storePassword')
+                storePassword storePw
+                keyAlias System.getenv('TS_KEY_ALIAS') ?: ksProps.getProperty('keyAlias') ?: 'tripsplitter'
+                // PKCS12 keystores use one password for the store and the key, so fall back to the store password.
+                keyPassword System.getenv('TS_KEY_PASSWORD') ?: ksProps.getProperty('keyPassword') ?: storePw
             }
         }
     }
