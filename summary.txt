@@ -1,0 +1,6 @@
+run=18 sha=feef9d43fd001da04579bab29b867254d690b4bd status=success at=2026-12-13T18:12:06Z
+SHA256SUMS.txt
+TripSplitter-1.4.0-dev-debug.apk
+TripSplitter-1.4.0-release-signed.apk
+TripSplitter-1.4.0-release.aab
+TripSplitter-1.4.0-test.apk
