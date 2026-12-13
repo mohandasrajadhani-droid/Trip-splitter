@@ -151,7 +151,10 @@ select.inp,label.f>select{text-overflow:ellipsis;padding-right:36px}
 .tchips{display:flex;gap:6px;overflow-x:auto;margin:-2px 0 10px;scrollbar-width:none}
 .tchips button{flex:none;border:1.5px solid var(--line);background:var(--bg);border-radius:20px;min-height:40px;padding:0 14px;font-weight:700;font-size:15px}
 .tchips button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-@media (prefers-reduced-motion:reduce){.bub,.bub circle{transition:none}}
+/* gentle floating */
+.bub .fl{animation:bfloat 6s ease-in-out infinite alternate;transform-box:view-box}
+@keyframes bfloat{0%{transform:translate(0,0)}35%{transform:translate(var(--fx),calc(var(--fy) * -.6))}70%{transform:translate(calc(var(--fx) * -.5),var(--fy))}100%{transform:translate(calc(var(--fx) * .4),calc(var(--fy) * .3))}}
+@media (prefers-reduced-motion:reduce){.bub,.bub circle{transition:none}.bub .fl{animation:none}}
 
 /* ---------- avatars & transaction list ---------- */
 .av{display:inline-grid;place-items:center;border-radius:50%;font-weight:700;color:#fff;background:hsl(var(--h,200) 42% 42%);flex:none;line-height:1}

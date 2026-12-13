@@ -9,6 +9,7 @@ const last = new Map();            // tripId -> Map(memberId -> {x,y,r}) for smo
 const seeds = new Map();           // tripId -> layout seed (changed by "Rearrange")
 // One colour per member (kept in member order so a person keeps the same colour); drawn see-through.
 const PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#0aa5a5', '#f032e6', '#9a6324', '#2f7ed8', '#c0392b', '#16a085', '#8e44ad'];
+const hashOf = t => { let h = 7; for (const c of String(t)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const MAX_BUBBLES = 40;
 
 export function rearrange(tripId) { seeds.set(tripId, ((seeds.get(tripId) || 0) + 1) % 12); }
@@ -99,12 +100,13 @@ export function drawBubbles() {
       const label = `${m.name}${m.org ? ' (organiser)' : ''}: ${status} ${formatMoney(Math.abs(m.balance), cur)}`;
       return `<g class="bub ${cls}${m.photo ? " hp" : ""}" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" role="button" tabindex="0" aria-label="${esc(label)}"
           style="transform:translate(${p.x}px,${p.y}px)" data-tx="${m.x}" data-ty="${m.y}">
+        <g class="fl" style="animation-duration:${(5.5 + (hashOf(m.id) % 40) / 10).toFixed(1)}s;animation-delay:-${(hashOf(m.id + 'd') % 50) / 10}s;--fx:${(hashOf(m.id + 'x') % 7) - 3}px;--fy:${(hashOf(m.id + 'y') % 2) ? 4 : -4}px">
         ${m.photo ? `<clipPath id="cp-${esc(m.id)}"><circle r="${p.r}" data-r="${m.r}"></circle></clipPath><image href="${esc(m.photo)}" x="${-m.r}" y="${-m.r}" width="${2 * m.r}" height="${2 * m.r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp-${esc(m.id)})"></image>` : ''}
         <circle class="fillc${m.photo ? ' tint' : ''}" r="${p.r}" data-r="${m.r}" style="fill:${colorOf.get(m.id)}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
         <text class="bn" y="${showStatus ? -m.r * 0.22 : -m.r * 0.12}" style="font-size:${nameFs}px">${esc(name)}</text>
         <text class="ba" y="${showStatus ? m.r * 0.16 : m.r * 0.28}" style="font-size:${amtFs}px">${esc(amt)}</text>
         ${showStatus ? `<text class="bs" y="${m.r * 0.46}" style="font-size:${Math.max(10, Math.min(12.5, m.r * 0.19))}px">${m.org ? 'organiser' : status}</text>` : ''}
-      </g>`;
+      </g></g>`;
     }).join('');
     fig.style.height = H + 'px';
     fig.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Member balances bubble chart">${body}</svg>
