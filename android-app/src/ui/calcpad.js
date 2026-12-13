@@ -58,6 +58,12 @@ export function attachCalc(input, getDigits = () => 2) {
     const c = s + ins.length; input.setSelectionRange(c, c); fire(); input.focus();
   });
   // Hide when another field takes focus.
-  input.closest('.sheet')?.addEventListener('focusin', e => { if (e.target !== input && !pad.contains(e.target)) { pad.hidden = true; finish(); } });
+  // Close only when another typing field takes focus (not for buttons or tick boxes, so taps never land on a moved screen).
+  input.closest('.sheet')?.addEventListener('focusin', e => {
+    const t = e.target;
+    if (t === input || pad.contains(t)) return;
+    const typing = t.matches('textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=button])');
+    if (typing) { pad.hidden = true; finish(); }
+  });
   return { finish };
 }

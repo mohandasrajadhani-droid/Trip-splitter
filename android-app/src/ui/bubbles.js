@@ -4,11 +4,15 @@ import { formatMoney } from '../core/money.js';
 import { curOf } from '../core/currency.js';
 import { esc } from './ui.js';
 import { S } from './ctx.js';
+import { icon } from './icons.js';
 
 const last = new Map();            // tripId -> Map(memberId -> {x,y,r}) for smooth transitions
 const seeds = new Map();           // tripId -> layout seed (changed by "Rearrange")
 // One colour per member (kept in member order so a person keeps the same colour); drawn see-through.
-const PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#0aa5a5', '#f032e6', '#9a6324', '#2f7ed8', '#c0392b', '#16a085', '#8e44ad'];
+const PALETTE = ['#2196F3', '#00C9B7', '#FFB52E', '#A855F7', '#FF2680', '#35E68A', '#FF7A45', '#5B7CFF', '#E040FB', '#14B8A6', '#F97316', '#7C3AED'];
+/** Lighter / darker shade of a #rrggbb colour (k > 0 towards white, k < 0 towards black). */
+const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k))); return '#' + c.map(v => v.toString(16).padStart(2, '0')).join(''); };
+const PERSON = 'M0-7.2a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 1 1 0-7.2zM-6.5 7.2c0-3.6 2.9-5.6 6.5-5.6s6.5 2 6.5 5.6z';
 const hashOf = t => { let h = 7; for (const c of String(t)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 const MAX_BUBBLES = 40;
 
@@ -45,14 +49,14 @@ export function bubblePanel(tripId, code, members, opts = {}) {
   const view = S.prefs.balanceView || 'bubbles';
   return `<section class="bpanel" data-bpanel="${esc(tripId)}" data-code="${esc(code)}">
     ${opts.header || ''}
-    <div class="bhead"><span class="blab">Balances</span>
+    <div class="bhead"><span class="blab">${icon('people', 28)}Member balances</span>
       <div class="bseg" role="group" aria-label="Balance view"><button data-bview="bubbles" aria-pressed="${view === 'bubbles'}">Bubbles</button><button data-bview="list" aria-pressed="${view === 'list'}">List</button></div>
-      <button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay" title="Say who should pay">🔊</button>
-      ${view === 'bubbles' ? `<button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles" title="Rearrange">⟳</button>` : ''}</div>
+</div>
     ${view === 'bubbles'
       ? `<div class="bfig" data-members='${esc(JSON.stringify(members.map(m => ({ id: m.id, name: m.name, balance: m.balance, org: !!m.is_organiser, photo: m.photo || '' }))))}'></div>
-         <div class="blegend"><span><b class="pos">+</b> to receive</span><span><b class="neg">−</b> to pay</span><span><b>0</b> settled</span></div>`
-      : `<div class="list blist">${members.map(m => `<div class="item" data-mstate="${m.id}" data-trip="${esc(tripId)}" role="button" tabindex="0"><b><i class="dot ${m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero'}"></i>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b>
+         <div class="blegend"><span><i class="ld pos"></i>Will receive</span><span><i class="ld neg"></i>Will pay</span><span class="grow"></span>
+           <button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay">${icon('speaker', 22)}</button><button class="icon bre" data-brearrange="${esc(tripId)}" aria-label="Rearrange bubbles">${icon('shuffle', 22)}</button></div>`
+      : `<div class="row" style="justify-content:flex-end"><button class="icon bre" data-speak="${esc(tripId)}" aria-label="Say who should pay">${icon('speaker', 22)}</button></div><div class="list blist">${members.map(m => `<div class="item" data-mstate="${m.id}" data-trip="${esc(tripId)}" role="button" tabindex="0"><b><i class="dot ${m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero'}"></i>${esc(m.name)}${m.is_organiser ? '<span class="chip">organiser</span>' : ''}</b>
           <span class="num ${m.balance > 0 ? 'pos' : m.balance < 0 ? 'neg' : 'mut'}" style="font-weight:800">${m.balance > 0 ? '+' : ''}${formatMoney(m.balance, curOf(code), { style: 'symbol', locale: S.prefs.locale })}</span>
           <small>${m.balance > 0 ? 'to receive' : m.balance < 0 ? 'to pay' : 'settled'}</small></div>`).join('')}</div>`}
   </section>`;
@@ -69,47 +73,60 @@ export function drawBubbles() {
     const hidden = Math.max(0, shown.length - MAX_BUBBLES); shown = shown.slice(0, MAX_BUBBLES);
     const maxAbs = Math.max(1, ...shown.map(m => Math.abs(m.balance)));
     const n = shown.length;
-    let rMin = n > 24 ? 24 : n > 12 ? 30 : 36, rMax = Math.min(W * 0.24, n <= 3 ? 110 : n <= 6 ? 92 : 78);
-    let H = Math.round(Math.min(560, Math.max(260, W * 0.78, Math.sqrt(n) * 92)));
-    const items = shown.map(m => ({ ...m, w: m.balance ? Math.sqrt(Math.abs(m.balance) / maxAbs) : 0 }));
-    let placed = null, scale = 1;
-    for (let t = 0; t < 16 && !placed; t++) {
-      const rs = items.map(m => ({ ...m, r: Math.max(rMin * Math.min(1, scale + 0.15), (rMin + (rMax - rMin) * m.w) * scale) * (m.balance ? 1 : 0.92) }));
-      rs.sort((a, b) => b.r - a.r);
-      placed = pack(rs, W, H, 5, seeds.get(tripId) || 0);
-      if (!placed) { scale *= 0.9; if (t > 8) H = Math.round(H * 1.08); }
-    }
-    if (!placed) { fig.innerHTML = '<p class="empty">Too many members to draw — use List view.</p>'; continue; }
+    // Rows of bubbles (like the design): up to 4 per row on a phone, centred; size grows a little with the balance.
+    const perRow = Math.max(2, Math.min(n <= 4 ? n : 4, Math.floor(W / 84))) + (W > 560 && n > 4 ? 2 : 0);
+    const cols = Math.min(n, perRow), cellW = W / cols, rMax = Math.min(cellW / 2 - 3, n <= 2 ? 96 : 78), rMin = rMax * 0.82, rowH = 2 * rMax + 6;
+    const seed = seeds.get(tripId) || 0, order = shown.slice();
+    for (let k = 0; k < seed; k++) order.push(order.shift());
+    const placed = order.map((m, i) => {
+      const row = Math.floor(i / cols), inRow = Math.min(cols, n - row * cols), col = i % cols;
+      const w = m.balance ? Math.sqrt(Math.abs(m.balance) / maxAbs) : 0;
+      return { ...m, r: (rMin + (rMax - rMin) * w) * (m.balance ? 1 : 0.9), x: (W - inRow * cellW) / 2 + cellW * (col + 0.5), y: row * rowH + rowH / 2 + 6 };
+    });
+    const H = Math.ceil(Math.ceil(n / cols) * rowH + 12);
 
     const prev = last.get(tripId) || new Map(), now = new Map();
     const colorOf = new Map(members.map((m, i) => [m.id, PALETTE[i % PALETTE.length]]));
-    const body = placed.map(m => {
+    const defs = [];
+    const body = placed.map((m, i) => {
       const p = prev.get(m.id) || { x: W / 2, y: H / 2, r: 0 };
       now.set(m.id, { x: m.x, y: m.y, r: m.r });
       const cls = m.balance > 0 ? 'b-pos' : m.balance < 0 ? 'b-neg' : 'b-zero';
       const status = m.balance > 0 ? 'to receive' : m.balance < 0 ? 'to pay' : 'settled';
-      const nameFs = Math.max(11, Math.min(18, m.r * 0.3));
+      const nameFs = Math.max(11, Math.min(18, m.r * 0.27));
       const maxChars = Math.max(3, Math.floor((m.r * 1.62) / (nameFs * 0.56)));
       const name = m.name.length > maxChars ? m.name.slice(0, maxChars - 1) + '…' : m.name;
-      let amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + formatMoney(Math.abs(m.balance), cur, { style: 'symbol', locale: S.prefs.locale, trim: true });
+      // Bubbles show whole rupees (exact amounts are in List view and statements).
+      const symW = /^[A-Z]{2,4}$/.test(cur.symbol) ? cur.code + ' ' : cur.symbol;
+      let amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + symW + Math.round(Math.abs(m.balance) / 10 ** cur.digits).toLocaleString(cur.code === 'INR' ? 'en-IN' : 'en-US');
       let amtFs = Math.max(11, Math.min(21, m.r * 0.32));
-      const fit = (s, fs) => s.length * fs * 0.58 <= m.r * 1.72;
-      if (!fit(amt, amtFs)) amtFs = Math.max(10, (m.r * 1.72) / (amt.length * 0.58));
-      if (!fit(amt, amtFs)) { amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + compact(m.balance, cur); amtFs = Math.max(10, Math.min(amtFs + 2, (m.r * 1.72) / (amt.length * 0.58))); }
-      const showStatus = m.r >= 46;
+      const fit = (s, fs) => s.length * fs * 0.62 <= m.r * 1.6;
+      if (!fit(amt, amtFs)) amtFs = Math.max(10, (m.r * 1.6) / (amt.length * 0.62));
+      if (!fit(amt, amtFs) && cur.digits) {   // drop the paise/cents first: ₹5,062.50 → ₹5,063
+        const sym = /^[A-Z]{2,4}$/.test(cur.symbol) ? cur.code + ' ' : cur.symbol;
+        amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + sym + Math.round(Math.abs(m.balance) / 10 ** cur.digits).toLocaleString(cur.code === 'INR' ? 'en-IN' : 'en-US');
+        amtFs = Math.max(11, Math.min(21, m.r * 0.32)); if (!fit(amt, amtFs)) amtFs = Math.max(10, (m.r * 1.6) / (amt.length * 0.62));
+      }
+      if (!fit(amt, amtFs)) { amt = (m.balance > 0 ? '+' : m.balance < 0 ? '−' : '') + compact(m.balance, cur); amtFs = Math.max(10, Math.min(amtFs + 2, (m.r * 1.6) / (amt.length * 0.62))); }
+      const showStatus = false, showIcon = !m.photo && m.r >= 33;
+      const col = colorOf.get(m.id), gid = `bg-${i}`;
+      defs.push(`<radialGradient id="${gid}" cx="35%" cy="28%" r="78%"><stop offset="0" stop-color="${shade(col, 0.55)}"/><stop offset=".45" stop-color="${col}"/><stop offset="1" stop-color="${shade(col, -0.45)}"/></radialGradient>`);
       const label = `${m.name}${m.org ? ' (organiser)' : ''}: ${status} ${formatMoney(Math.abs(m.balance), cur)}`;
       return `<g class="bub ${cls}${m.photo ? " hp" : ""}" data-mstate="${esc(m.id)}" data-trip="${esc(tripId)}" role="button" tabindex="0" aria-label="${esc(label)}"
           style="transform:translate(${p.x}px,${p.y}px)" data-tx="${m.x}" data-ty="${m.y}">
         <g class="fl" style="animation-duration:${(5.5 + (hashOf(m.id) % 40) / 10).toFixed(1)}s;animation-delay:-${(hashOf(m.id + 'd') % 50) / 10}s;--fx:${(hashOf(m.id + 'x') % 7) - 3}px;--fy:${(hashOf(m.id + 'y') % 2) ? 4 : -4}px">
         ${m.photo ? `<clipPath id="cp-${esc(m.id)}"><circle r="${p.r}" data-r="${m.r}"></circle></clipPath><image href="${esc(m.photo)}" x="${-m.r}" y="${-m.r}" width="${2 * m.r}" height="${2 * m.r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp-${esc(m.id)})"></image>` : ''}
-        <circle class="fillc${m.photo ? ' tint' : ''}" r="${p.r}" data-r="${m.r}" style="fill:${colorOf.get(m.id)}"></circle>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 3}"></circle>` : ''}
-        <text class="bn" y="${showStatus ? -m.r * 0.22 : -m.r * 0.12}" style="font-size:${nameFs}px">${esc(name)}</text>
-        <text class="ba" y="${showStatus ? m.r * 0.16 : m.r * 0.28}" style="font-size:${amtFs}px">${esc(amt)}</text>
+        <circle class="glow" r="${p.r}" data-r="${m.r}" style="fill:${col}"></circle>
+        <circle class="fillc${m.photo ? ' tint' : ''}" r="${p.r}" data-r="${m.r}" style="fill:url(#${gid});stroke:${shade(col, 0.35)}"></circle>
+        <ellipse class="shine" cx="${-m.r * 0.28}" cy="${-m.r * 0.5}" rx="${m.r * 0.42}" ry="${m.r * 0.2}"></ellipse>${m.org ? `<circle class="ring" r="${p.r}" data-r="${m.r + 4}"></circle>` : ''}
+        ${showIcon ? `<path class="pic" d="${PERSON}" transform="translate(0 ${-m.r * 0.5}) scale(${(m.r / 46).toFixed(2)})"></path>` : ''}
+        <text class="bn" y="${showIcon ? m.r * 0.02 : -m.r * 0.14}" style="font-size:${nameFs}px">${esc(name)}</text>
+        <text class="ba ${m.balance > 0 ? 'cp' : m.balance < 0 ? 'cn' : ''}" y="${showIcon ? m.r * 0.4 : m.r * 0.28}" style="font-size:${amtFs}px">${esc(amt)}</text>
         ${showStatus ? `<text class="bs" y="${m.r * 0.46}" style="font-size:${Math.max(10, Math.min(12.5, m.r * 0.19))}px">${m.org ? 'organiser' : status}</text>` : ''}
       </g></g>`;
     }).join('');
     fig.style.height = H + 'px';
-    fig.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Member balances bubble chart">${body}</svg>
+    fig.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Member balances bubble chart"><defs>${defs.join('')}</defs>${body}</svg>
       ${hidden ? `<p class="hint" style="text-align:center;margin:4px 0 0">${hidden} smaller balance${hidden > 1 ? 's' : ''} shown in List view</p>` : ''}`;
     last.set(tripId, now);
     // animate to the new layout on the next frame

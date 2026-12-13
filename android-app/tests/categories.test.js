@@ -21,3 +21,13 @@ test('categories: add, rename, delete with expenses moved', async () => {
   await assert.rejects(s.deleteCategory('cat-other'), /kept/);
   assert.ok((await s.compute(tid)).calc.reconciled);
 });
+
+test('trip cover photo: set, replace, returned on delete', async () => {
+  const st = await newStore();
+  const tid = await st.createTrip({ name: 'Goa', currency: 'INR' });
+  assert.equal(await st.setTripCover(tid, 'c1.jpg'), '');
+  assert.equal(await st.setTripCover(tid, 'c2.jpg'), 'c1.jpg');
+  assert.equal((await st.getTrip(tid)).cover_file, 'c2.jpg');
+  const files = await st.deleteTrip(tid);
+  assert.ok(files.photos.includes('c2.jpg'));
+});

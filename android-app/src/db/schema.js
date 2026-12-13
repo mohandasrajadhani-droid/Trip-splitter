@@ -193,6 +193,13 @@ CREATE INDEX ix_payers_member ON expense_payers(member_id);
 ALTER TABLE expenses ADD COLUMN kind TEXT NOT NULL DEFAULT 'expense' CHECK (kind IN ('expense','income'));
 ALTER TABLE members ADD COLUMN default_units TEXT NOT NULL DEFAULT '1';
 `
+  },
+  {
+    version: 5,
+    name: 'trip cover photo',
+    sql: `
+ALTER TABLE trips ADD COLUMN cover_file TEXT NOT NULL DEFAULT '';
+`
   }
 ];
 

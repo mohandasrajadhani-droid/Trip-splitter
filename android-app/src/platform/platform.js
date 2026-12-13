@@ -234,15 +234,15 @@ export async function savePhotoBase64(b64, ext = 'jpg') {
   return name;
 }
 /** Take or choose a member photo (square-ish, small). Returns file name or null. */
-export async function captureMemberPhoto(fromCamera) {
+export async function captureMemberPhoto(fromCamera, size = 400) {
   if (isNative) {
     let p;
-    try { p = await Camera.getPhoto({ source: fromCamera ? CameraSource.Camera : CameraSource.Photos, resultType: CameraResultType.Base64, quality: 75, width: 400, height: 400, correctOrientation: true, saveToGallery: false }); }
+    try { p = await Camera.getPhoto({ source: fromCamera ? CameraSource.Camera : CameraSource.Photos, resultType: CameraResultType.Base64, quality: 75, width: size, height: size, correctOrientation: true, saveToGallery: false }); }
     catch (e) { if (/cancel/i.test(e?.message || '')) return null; throw e; }
     return savePhotoBase64(p.base64String, (p.format || 'jpeg') === 'png' ? 'png' : 'jpg');
   }
   const f = await pickFile('image/*', fromCamera ? 'user' : undefined); if (!f) return null;
-  const name = newPhotoName('jpg'), img = await shrinkImage(f, 400, 0.8);
+  const name = newPhotoName('jpg'), img = await shrinkImage(f, size, 0.8);
   await webFiles.set(`${PHOTO_DIR}/${name}`, img.type, img.data); webPhotos.set(name, blobUrl(img)); return name;
 }
 export async function deletePhotoFiles(names) {

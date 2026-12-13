@@ -162,6 +162,7 @@ export class Store {
       const t = (await d.all('SELECT * FROM trips WHERE id=?', [id]))[0]; if (!t) return [];
       const files = (await d.all('SELECT r.file_name FROM expense_receipts r JOIN expenses e ON e.id=r.expense_id WHERE e.trip_id=?', [id])).map(r => r.file_name);
       const photos = (await d.all("SELECT photo_file FROM members WHERE trip_id=? AND photo_file<>''", [id])).map(r => r.photo_file);
+      if (t.cover_file) photos.push(t.cover_file);
       files.photos = photos;
       await d.run('DELETE FROM fund_transactions WHERE trip_id=?', [id]);
       await d.run('DELETE FROM settlements WHERE trip_id=? AND reverses_id IS NOT NULL', [id]);
@@ -230,6 +231,15 @@ export class Store {
       await d.run('UPDATE members SET photo_file=?, updated_at=? WHERE id=?', [fileName || '', nowIso(), id]);
       await this._audit(d, o.trip_id, 'member', id, fileName ? 'photo' : 'photo_remove', null, null);
       return o.photo_file || '';
+    });
+  }
+  /** Set (or clear with '') the trip's cover photo; returns the old file name so the caller can delete it. */
+  async setTripCover(id, fileName) {
+    return this.tx(async d => {
+      const t = (await d.all('SELECT * FROM trips WHERE id=?', [id]))[0]; if (!t) fail('Trip not found.', 'notfound');
+      await d.run('UPDATE trips SET cover_file=?, updated_at=? WHERE id=?', [fileName || '', nowIso(), id]);
+      await this._audit(d, id, 'trip', id, fileName ? 'cover' : 'cover_remove', null, null);
+      return t.cover_file || '';
     });
   }
   allPhotoFiles() { return this.read(async d => (await d.all("SELECT photo_file FROM members WHERE photo_file<>''")).map(r => r.photo_file)); }

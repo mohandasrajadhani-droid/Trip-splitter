@@ -55,7 +55,7 @@ test('a version-1 database (existing install / old backup) upgrades to version 2
   await d.run("INSERT INTO currencies VALUES ('INR','356','Indian Rupee',2,'₹','[]')");
   await d.run("INSERT INTO trips (id,name,base_currency_code,currency_symbol,currency_decimal_places,created_at,updated_at) VALUES ('t','Old','INR','₹',2,'x','x')");
   const s = await new Store(d).init();
-  assert.equal(await s.schemaVersion(), 4);
+  assert.equal(await s.schemaVersion(), 5);
   assert.equal((await s.getTrip('t')).name, 'Old');
   assert.deepEqual(await s.listRecurring('t'), []);
 });

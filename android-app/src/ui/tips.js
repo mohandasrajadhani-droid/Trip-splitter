@@ -18,14 +18,16 @@ export const TIPS = {
     short: 'Cash in hand is the money the organiser is holding. “Reconciled” means every rupee is accounted for.',
     more: [
       'Balance = advances + money paid personally + payments made − share of expenses − refunds received.',
-      'Green: the organiser owes this member. Red: this member owes the organiser.',
-      'Fund by account shows how much is in Cash, UPI and Bank.',
+      'A green + amount: the organiser owes this member. A pink − amount: this member owes the organiser.',
+      'Tap ⋮ at the top to add a cover photo for the trip, edit the trip, or hear who should pay.',
+      'Use the bar at the bottom to move between Home, Expenses, Members, Settle and Reports.',
+      'The strip under the four totals shows how much is in Cash, UPI and Bank. Tap “Reconciled” for the check.',
       'Switch between Bubbles and List with the buttons above the chart.'
     ]
   },
   expenses: {
     title: 'Expenses',
-    short: 'Tap “+ Expense” to add a bill. Tap any expense to edit it, add a receipt photo, or delete it.',
+    short: 'Tap the pink + button to add a bill. Use the Expenses / Advances switch at the top to see advances. Tap any expense to edit it, add a receipt photo, or delete it.',
     more: [
       'Paid by “Common fund” means the organiser paid from the collected money.',
       'If a member paid with their own money, choose their name in “Paid by”; it is credited to them.',

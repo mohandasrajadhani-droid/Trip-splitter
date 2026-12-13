@@ -1,7 +1,8 @@
 // Trip Splitter — app shell, screens and navigation.
 import { S, money, dmy } from './ui/ctx.js';
 import { esc, $, $$, toast, confirmDlg, alertDlg, closeTop, overlays, sheet } from './ui/ui.js';
-import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget, initPhotos, photoUrl, speak } from './platform/platform.js';
+import { openDriver, isNative, App, shareText, shareFile, appVersion, canPickContact, TripNative, updateWidget, initPhotos, photoUrl, speak, captureMemberPhoto, deletePhotoFiles } from './platform/platform.js';
+import { icon } from './ui/icons.js';
 import { whoShouldPayText, memberText } from './core/speech.js';
 import { Store } from './db/store.js';
 import { SCHEMA_VERSION } from './db/schema.js';
@@ -14,7 +15,9 @@ import { tipCard, tipsSheet, screenKey } from './ui/tips.js';
 import { renderBackupScreen, backupAction, saveAutoSettings, syncBackupLog, checkLegacyStorage, backupSettings } from './ui/backup.js';
 
 const main = () => $('#main');
-const TABS = [['summary', 'Summary'], ['expenses', 'Expenses'], ['advances', 'Advances'], ['members', 'Members'], ['settle', 'Settle'], ['reports', 'Reports']];
+// Bottom navigation (Advances sits under Expenses).
+const NAV = [['summary', 'Home', 'home'], ['expenses', 'Expenses', 'receipt'], ['members', 'Members', 'people'], ['settle', 'Settle', 'scale'], ['reports', 'Reports', 'bars']];
+const TAB_TITLE = { summary: 'Home', expenses: 'Expenses', advances: 'Advances', members: 'Members', settle: 'Settle up', reports: 'Reports' };
 const STATUS = { active: ['Active', 'green'], completed: ['Completed', 'blue'], archived: ['Archived', ''] };
 const chip = s => `<span class="chip ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || s}</span>`;
 const balText = (b, code) => (b < 0 ? `<span class="neg">pays ${money(-b, code)}</span>` : b > 0 ? `<span class="pos">gets back ${money(b, code)}</span>` : '<span class="good">settled</span>');
@@ -30,8 +33,10 @@ async function render() {
   try {
     renderBar();
     const tip = tipCard(screenKey());
-    if (S.view === 'home') main().innerHTML = tip + await homeView();
-    else if (S.view === 'trip') main().innerHTML = tip + await tripView();
+    document.body.classList.toggle('is-start', S.view === 'start');
+    if (S.view === 'start') main().innerHTML = await startView();
+    else if (S.view === 'home') main().innerHTML = tip + await homeView();
+    else if (S.view === 'trip') { const h = await tripView(); main().innerHTML = S.tab === 'summary' ? h.replace('</section>', '</section>' + tip) : tip + h; }
     else if (S.view === 'settings') main().innerHTML = tip + await settingsView();
     renderFab();
     drawBubbles(); watchBubbleResize(); refreshWidget();
@@ -43,22 +48,47 @@ async function renderBar() {
   if (S.view === 'trip') {
     const t = await S.store.getTrip(S.tripId);
     if (!t) { S.view = 'home'; return render(); }
-    bar.innerHTML = `<button class="icon" data-act="home" aria-label="Back to all trips">←</button><h1>${esc(t.name)}<span class="sub">${esc(t.base_currency_code)} · ${dmy(t.start_date)}${t.end_date ? ' – ' + dmy(t.end_date) : ''} · ${STATUS[t.status][0]}</span></h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="edit-trip" aria-label="Edit trip">✎</button>`;
+    // Home tab draws its own big header (cover photo); other tabs get a compact bar.
+    bar.hidden = S.tab === 'summary';
+    bar.innerHTML = S.tab === 'summary' ? '' : `<button class="icon" data-act="home" aria-label="Back to all trips">${icon('back')}</button><h1>${esc(t.name)}<span class="sub">${TAB_TITLE[S.tab] || ''} · ${esc(t.base_currency_code)}</span></h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="trip-menu" aria-label="Trip options">${icon('dots')}</button>`;
+    const on = S.tab === 'advances' ? 'expenses' : S.tab;
     tabs.hidden = false;
-    tabs.innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" aria-current="${S.tab === k}">${l}</button>`).join('');
-    tabs.querySelector('[aria-current=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    tabs.innerHTML = NAV.map(([k, l, ic]) => `<button data-tab="${k}" aria-current="${on === k}"${on === k ? ' aria-label="' + l + ', current"' : ''}>${icon(ic, 26)}<span>${l}</span></button>`).join('');
+  } else if (S.view === 'start') {
+    bar.hidden = true; bar.innerHTML = ''; tabs.hidden = true; tabs.innerHTML = '';
   } else {
-    bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">←</button><h1>Backup &amp; settings</h1><button class="icon" data-act="help" aria-label="Tips">?</button>` : `<h1>Trip Splitter</h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
+    bar.hidden = false;
+    bar.innerHTML = S.view === 'settings' ? `<button class="icon" data-act="home" aria-label="Back">${icon('back')}</button><h1>Backup &amp; settings</h1><button class="icon" data-act="help" aria-label="Tips">?</button>` : `<button class="icon" data-act="start" aria-label="Start screen">${icon('back')}</button><h1>My trips</h1><button class="icon" data-act="help" aria-label="Tips">?</button><button class="icon" data-act="settings" aria-label="Backup and settings">⚙</button>`;
     tabs.hidden = true; tabs.innerHTML = '';
   }
 }
 
 function renderFab() {
   let f = $('.fab');
-  const show = S.view === 'home' || (S.view === 'trip' && ['summary', 'expenses'].includes(S.tab));
+  const show = S.view === 'home' || (S.view === 'trip' && S.tab === 'expenses');
   if (!show) { f?.remove(); return; }
   if (!f) { f = document.createElement('button'); f.className = 'fab'; f.dataset.act = 'quick-exp'; document.body.appendChild(f); }
-  f.textContent = '+ Expense';
+  f.classList.toggle('round', S.view === 'trip');
+  f.setAttribute('aria-label', 'Add expense');
+  f.innerHTML = S.view === 'trip' ? icon('plus', 34) : `${icon('plus', 24)} Expense`;
+}
+
+// ------------------------------------------------------------------ starting screen
+async function startView() {
+  const d = await S.store.dashboard();
+  const last = d.trips.find(t => t.status === 'active') || null;
+  return `<section class="start">
+    <img class="st-logo" src="img/start-logo.jpg" alt="">
+    <h1 class="st-title">Trip Splitter</h1><div class="st-line" aria-hidden="true"></div>
+    <p class="st-tag">Split expenses. Settle easy.</p>
+    <img class="st-hike" src="img/start-hikers.jpg" alt="">
+    <div class="st-btns">
+      <button class="st-new" data-act="new-trip"><span class="st-plus">${icon('plus', 26)}</span>Create New Trip</button>
+      <button class="st-open" data-act="home"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>Open Existing Trip</button>
+      ${last ? `<button class="st-cont" data-open="${esc(last.id)}">Continue “${esc(last.name)}” →</button>` : ''}
+    </div>
+    <img class="st-foot" src="img/start-foot.jpg" alt="">
+  </section>`;
 }
 
 // ------------------------------------------------------------------ home / dashboard
@@ -104,19 +134,51 @@ async function tripView() {
   return '';
 }
 
-function summaryTab(snap, calc, code) {
-  const T = calc.totals, mx = calc.byCategory[0]?.[1] || 1;
-  return `${bubblePanel(snap.trip.id, code, withPhotos(calc.members, snap.members))}<div class="hero"><div class="lab">Cash in hand with organiser</div><div class="big ${T.cash < 0 ? 'neg' : ''}">${money(T.cash, code)}</div>
-    ${T.cash < 0 ? `<p class="warn">The fund has spent ${money(-T.cash, code)} more than it received. Collect more advance.</p>` : ''}
-    ${calc.reconciled ? '<p class="okbox" style="margin-bottom:0">Reconciled: member balances and Cash + UPI + Bank all equal cash in hand.</p>' : `<div class="warn"><b>Not reconciled.</b><br>${calc.problems.map(esc).join('<br>')}</div>`}</div>
-    <div class="grid"><div><span class="lab">Advances</span><b>${money(T.advances, code)}</b></div><div><span class="lab">Total expenses</span><b>${money(T.expenses, code)}</b></div>
-      <div><span class="lab">From fund</span><b>${money(T.fund_expenses, code)}</b></div><div><span class="lab">Paid personally</span><b>${money(T.personal_expenses, code)}</b></div>
-      <div><span class="lab">To collect</span><b class="neg">${money(T.outstanding, code)}</b></div><div><span class="lab">To refund</span><b class="pos">${money(T.refundable, code)}</b></div>
-      ${T.income ? `<div><span class="lab">Income received</span><b class="pos">${money(T.income, code)}</b></div><div><span class="lab">Net spent</span><b>${money(T.net_spent, code)}</b></div>` : ''}</div>
-    <h2>Fund by account</h2><div class="grid">${calc.accounts.map(a => `<div><span class="lab">${esc(a.name)}</span><b>${money(a.balance, code)}</b></div>`).join('')}</div>
-    ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}
-    <h2>Spending by category</h2>${calc.byCategory.length ? `<div class="bars">${calc.byCategory.map(([c, v]) => `<div><span>${esc(c)}</span><i style="width:${(v / mx * 100).toFixed(1)}%"></i><span class="num">${money(v, code, 'symbol')}</span></div>`).join('')}</div>` : '<p class="empty">No expenses yet.</p>'}`;
+const longDate = iso => { try { return new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }); } catch { return dmy(iso); } };
+const shortDate = iso => { try { return new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); } catch { return dmy(iso); } };
+const tripDates = t => (t.end_date && t.end_date !== t.start_date ? `${shortDate(t.start_date)} – ${longDate(t.end_date)}` : longDate(t.start_date));
+
+/** Big trip header: cover photo (or a dusk gradient), trip photo, name, dates, status and menu. */
+function tripHero(trip) {
+  const cover = photoUrl(trip.cover_file), st = STATUS[trip.status] || [trip.status, ''];
+  return `<section class="thero${cover ? ' has-cover' : ''}">
+    ${cover ? `<img class="thero-img" src="${esc(cover)}" alt="">` : '<div class="thero-art" aria-hidden="true"><i></i><i></i><i></i></div>'}<div class="thero-shade"></div>
+    <div class="thero-top"><button class="icon glass" data-act="home" aria-label="Back to all trips">${icon('back')}</button><span class="grow"></span>
+      <span class="spill s-${esc(trip.status)}"><i></i>${esc(st[0])}</span><button class="icon glass" data-act="trip-menu" aria-label="Trip options">${icon('dots')}</button></div>
+    <div class="thero-id"><button class="tav" data-act="trip-cover" aria-label="${cover ? 'Change' : 'Add'} trip photo">${cover ? `<img src="${esc(cover)}" alt="">` : `<span>${esc(initials(trip.name))}</span>`}</button>
+      <div class="grow"><h1>${esc(trip.name)}</h1><p>${esc(tripDates(trip))} · ${esc(trip.base_currency_code)}</p></div></div>
+  </section>`;
 }
+
+function summaryTab(snap, calc, code) {
+  const T = calc.totals, mx = calc.byCategory[0]?.[1] || 1, m = v => money(v, code, 'symbol', true);
+  const fs = t => (t.length <= 6 ? 28 : t.length <= 7 ? 25 : t.length <= 9 ? 22 : t.length <= 11 ? 19 : 16);
+  const tile = (ic, label, v, cls) => { const t = m(v); return `<div class="ftile ${cls}"><span class="fic">${icon(ic, 24)}</span><div class="grow"><span class="flab">${label}</span><b class="famt" style="font-size:${fs(t)}px">${t}</b></div></div>`; };
+  return `${tripHero(snap.trip)}
+    ${bubblePanel(snap.trip.id, code, withPhotos(calc.members, snap.members))}
+    <h2 class="sech">${icon('coins', 30)}<span class="grow">Financial summary</span><button class="rbadge ${calc.reconciled ? 'ok' : 'bad'}" data-act="recon">${icon(calc.reconciled ? 'check' : 'alert', 18)}${calc.reconciled ? 'Reconciled' : 'Check'}</button></h2>
+    <div class="ftiles">
+      ${tile('wallet', 'Cash in hand', T.cash, T.cash < 0 ? 't-pink' : 't-green')}
+      ${tile('receipt', 'Total expenses', T.expenses, 't-blue')}
+      ${tile('down', 'To collect', T.outstanding, 't-pink')}
+      ${tile('up', 'To refund', T.refundable, 't-green')}
+    </div>
+    ${T.cash < 0 ? `<p class="warn">The fund has spent ${money(-T.cash, code)} more than it received. Collect more advance.</p>` : ''}
+    <div class="acstrip" aria-label="Fund by account">${icon('card', 28)}
+      <span class="acv">${calc.accounts.map(a => `<span><small>${esc(a.name)}</small><b>${m(a.balance)}</b></span>`).join('')}</span></div>
+    <button class="cta" data-act="quick-exp">${icon('plus', 30)}Add Expense</button>
+    <div class="acts2"><button class="btn" data-act="add-adv">${icon('down', 20)} Advance</button><button class="btn" data-tab="settle">${icon('scale', 20)} Settle up</button></div>
+    <details class="card more"><summary>More details</summary>
+      <div class="grid"><div><span class="lab">Advances</span><b>${m(T.advances)}</b></div><div><span class="lab">From fund</span><b>${m(T.fund_expenses)}</b></div>
+        <div><span class="lab">Paid personally</span><b>${m(T.personal_expenses)}</b></div>
+        ${T.income ? `<div><span class="lab">Income received</span><b class="pos">${m(T.income)}</b></div><div><span class="lab">Net spent</span><b>${m(T.net_spent)}</b></div>` : ''}</div>
+      ${calc.foreign.length ? `<p class="hint">${calc.foreign.length} expense${calc.foreign.length > 1 ? 's were' : ' was'} entered in another currency and converted to ${code}.</p>` : ''}
+    </details>
+    <h2 class="sech">${icon('bars', 28)}Spending by category</h2>${calc.byCategory.length ? `<div class="card"><div class="bars">${calc.byCategory.map(([c, v]) => `<div><span>${esc(c)}</span><i style="width:${(v / mx * 100).toFixed(1)}%"></i><span class="num">${money(v, code, 'symbol')}</span></div>`).join('')}</div></div>` : '<p class="empty">No expenses yet.</p>'}`;
+}
+
+/** Expenses | Advances switch at the top of both lists. */
+const moneySeg = on => `<div class="pseg" role="group" aria-label="Show"><button data-tab="expenses" aria-pressed="${on === 'expenses'}">Expenses</button><button data-tab="advances" aria-pressed="${on === 'advances'}">Advances</button></div>`;
 
 function expensesTab(snap, calc, code) {
   const f = S.filters, cats = [...new Set([...(S.cats || []).map(c => c.name), ...snap.expenses.map(e => e.category_name)])];
@@ -125,7 +187,7 @@ function expensesTab(snap, calc, code) {
   if (f.payer) L = L.filter(e => e.payers?.length ? e.payers.some(p => (f.payer === 'fund' ? p.payer_type === 'fund' : p.member_id === f.payer)) : (f.payer === 'fund' ? e.paid_by_type === 'fund' : e.paid_by_member_id === f.payer));
   const total = L.reduce((a, e) => a + (e.kind === 'income' ? -1 : 1) * e.converted_amount_minor, 0), on = f.cat || f.payer;
   const nm = id => snap.members.find(m => m.id === id)?.name || '?';
-  return `<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+  return `${moneySeg('expenses')}<div class="filters"><select class="inp" id="f-cat"><option value="">All categories</option>${cats.map(c => `<option${c === f.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="inp" id="f-payer"><option value="">Paid by anyone</option><option value="fund"${f.payer === 'fund' ? ' selected' : ''}>Common fund</option>${snap.members.map(m => `<option value="${m.id}"${f.payer === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
     ${S.recurCount ? `<div class="acts" style="margin:8px 0 0"><button class="btn ghost" data-act="recurring">🔁 Recurring expenses (${S.recurCount})</button></div>` : ''}
     ${on ? `<div class="warn row"><span class="grow">Filter on: ${L.length} of ${snap.expenses.length} expenses</span><button class="btn" data-act="clear-f">Show all</button></div>` : ''}
@@ -135,7 +197,7 @@ function expensesTab(snap, calc, code) {
 
 function advancesTab(snap, calc, code) {
   const L = snap.advances.slice().reverse();
-  return `<div class="acts"><button class="btn pri big" data-act="add-adv">+ Add advance</button></div>
+  return `${moneySeg('advances')}<div class="acts"><button class="btn pri big" data-act="add-adv">+ Add advance</button></div>
     <p class="mut">Total ${money(calc.totals.advances, code)} from ${new Set(snap.advances.map(a => a.member_id)).size} of ${snap.members.length} members</p>
     <div class="list">${L.map(a => `<div class="item" data-adv="${a.id}" role="button" tabindex="0"><b>${esc(a.member_name)}<span class="chip">${a.account_kind.toUpperCase()}</span></b><span class="amt">${money(a.amount_minor, code, 'symbol')}</span><small>${dmy(a.date)}${a.reference ? ' · ref ' + esc(a.reference) : ''}${a.note ? ' · ' + esc(a.note) : ''}</small></div>`).join('') || '<p class="empty">No advances yet.</p>'}</div>
     <h2>Per member</h2><div class="list">${calc.members.map(m => `<div class="item"><span>${esc(m.name)}</span><span class="num">${money(m.advances, code)}</span></div>`).join('')}</div>`;
@@ -358,6 +420,31 @@ async function sayText(text) {
     else toast('Speech is not available on this device');
   }
 }
+async function tripMenu() {
+  const t = await S.store.getTrip(S.tripId); if (!t) return;
+  const items = [['edit-trip', '✎', 'Edit trip details'], ['cover-pick', '🖼', t.cover_file ? 'Change cover photo' : 'Add cover photo'], ['cover-cam', '📷', 'Take cover photo'],
+    ...(t.cover_file ? [['cover-remove', '🗑', 'Remove cover photo']] : []), ['speak', '🔊', 'Say who should pay'], ['help', '?', 'Tips for this screen']];
+  const pick = await new Promise(res => {
+    let c = null;
+    const h = sheet({ title: t.name, body: `<div class="list menu">${items.map(([a, i, l]) => `<div class="item" data-m="${a}" role="button" tabindex="0"><b><span class="mi">${i}</span>${l}</b></div>`).join('')}</div>`,
+      onMount(el) { el.addEventListener('click', e => { const it = e.target.closest('[data-m]'); if (it) { c = it.dataset.m; h.close(); } }); }, onClose: () => res(c) });
+  });
+  if (!pick) return;
+  if (pick.startsWith('cover-')) return setCover(pick);
+  if (pick === 'speak') return speakTrip(S.tripId);
+  return acts[pick]?.();
+}
+
+async function setCover(kind) {
+  if (kind === 'cover-remove') {
+    if (!(await confirmDlg('Remove the cover photo of this trip?', { ok: 'Remove' }))) return;
+    const old = await S.store.setTripCover(S.tripId, ''); await deletePhotoFiles([old]); toast('Cover photo removed'); return render();
+  }
+  const name = await captureMemberPhoto(kind === 'cover-cam', 1400); if (!name) return;
+  const old = await S.store.setTripCover(S.tripId, name); if (old) await deletePhotoFiles([old]);
+  toast('Cover photo saved'); render();
+}
+
 async function speakTrip(tripId) {
   const { snap, calc } = await S.store.compute(tripId);
   await sayText(whoShouldPayText(snap.trip.name, calc.members, calc.totals, snap.trip.base_currency_code, S.prefs.speechLang || 'en'));
@@ -394,6 +481,7 @@ async function quickExpense() {
 
 const acts = {
   home: () => { S.view = 'home'; S.tripId = null; render(); },
+  start: () => { S.view = 'start'; S.tripId = null; render(); },
   settings: () => { S.view = 'settings'; render(); }, 'go-settings': () => { S.view = 'settings'; render(); },
   'new-trip': () => tripForm(), 'edit-trip': () => tripForm(S.tripId), 'quick-exp': quickExpense,
   'add-adv': () => advanceForm(S.tripId), 'add-mem': () => memberForm(S.tripId), 'mem-contacts': () => addFromContacts(S.tripId),
@@ -406,6 +494,8 @@ const acts = {
   'csv-all': async () => { const { snap, calc } = await S.store.compute(S.tripId); await shareFile(`${fileBase(snap.trip)} - reports.csv`, toCSV(reportCatalog().map(([k]) => buildReport(k, snap, calc))), 'text/csv'); },
   'add-rate': () => rateForm(S.tripId),
   help: () => tipsSheet(screenKey()),
+  'trip-menu': () => tripMenu(), 'trip-cover': () => setCover('cover-pick'),
+  recon: async () => { const { calc } = await S.store.compute(S.tripId); await alertDlg(calc.reconciled ? 'Member balances, cash in hand and Cash + UPI + Bank all agree.' : calc.problems.join('\n'), calc.reconciled ? 'Reconciled' : 'Not reconciled'); },
   categories: () => categoriesSheet(),
   'test-voice': () => sayText((S.prefs.speechLang || 'en') === 'ml' ? 'നമസ്കാരം. ട്രിപ്പ് സ്പ്ലിറ്റർ മലയാളത്തിൽ സംസാരിക്കും.' : 'Hello. Trip Splitter will read out who should pay.'),
   'toggle-archived': () => { S.showArchived = !S.showArchived; render(); },
@@ -457,6 +547,7 @@ document.addEventListener('change', async e => {
 App.addListener?.('backButton', async () => {
   if (closeTop()) return;
   if (S.view === 'trip' || S.view === 'settings') { acts.home(); return; }
+  if (S.view === 'home') { S.view = 'start'; render(); return; }
   App.minimizeApp?.();
 });
 
