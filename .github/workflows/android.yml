@@ -49,10 +49,16 @@ jobs:
         id: key
         env:
           KS_B64: ${{ secrets.TS_KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.TS_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "$KS_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+            # Read the key's name from the keystore itself, so a mistyped TS_KEY_ALIAS secret cannot break signing.
+            ALIAS=$(keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$KS_PW" 2>/dev/null | sed -n 's/^Alias name: //p' | head -1)
+            if [ -z "$ALIAS" ]; then echo "::error::Cannot open the keystore. Check the TS_KEYSTORE_BASE64 and TS_KEYSTORE_PASSWORD secrets."; exit 1; fi
+            echo "Signing with key: $ALIAS"
             echo "file=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+            echo "alias=$ALIAS" >> "$GITHUB_OUTPUT"
             echo "signed=yes" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Secret TS_KEYSTORE_BASE64 is not set, so the production APK is skipped. See android-app/docs/05-signing.md."
@@ -64,8 +70,9 @@ jobs:
         env:
           TS_KEYSTORE_FILE: ${{ steps.key.outputs.file }}
           TS_KEYSTORE_PASSWORD: ${{ secrets.TS_KEYSTORE_PASSWORD }}
-          TS_KEY_ALIAS: ${{ secrets.TS_KEY_ALIAS }}
-          TS_KEY_PASSWORD: ${{ secrets.TS_KEY_PASSWORD }}
+          TS_KEY_ALIAS: ${{ steps.key.outputs.alias }}
+          # PKCS12 keystores use the same password for the store and the key.
+          TS_KEY_PASSWORD: ${{ secrets.TS_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           TASKS="assembleDebug assembleStaging"
@@ -118,9 +125,22 @@ jobs:
       - name: Save build logs to the ci-logs branch
         if: always()
         working-directory: .
+        env:
+          S1: ${{ secrets.TS_KEYSTORE_PASSWORD }}
+          S2: ${{ secrets.TS_KEY_PASSWORD }}
+          S3: ${{ secrets.TS_KEY_ALIAS }}
         run: |
           mkdir -p /tmp/ci
           for f in test.log build.log; do [ -f "android-app/$f" ] && tail -n 600 "android-app/$f" > "/tmp/ci/$f"; done
+          # Never publish secret values: blank them out of the saved logs.
+          python3 - <<'PY'
+          import os, glob
+          secrets = [v for v in (os.environ.get(k, '') for k in ('S1', 'S2', 'S3')) if len(v) >= 4 and v != 'tripsplitter']
+          for f in glob.glob('/tmp/ci/*.log'):
+              t = open(f, errors='replace').read()
+              for v in secrets: t = t.replace(v, '***')
+              open(f, 'w').write(t)
+          PY
           echo "run=${{ github.run_number }} sha=${{ github.sha }} status=${{ job.status }} at=$(date -u +%FT%TZ)" > /tmp/ci/summary.txt
           ls android-app/out >> /tmp/ci/summary.txt 2>/dev/null || true
           cd /tmp/ci && git init -q && git checkout -q -b ci-logs && git add . \
