@@ -5,10 +5,10 @@ import { esc, sheet } from './ui.js';
 export const TIPS = {
   home: {
     title: 'Home',
-    short: 'The bubbles show who has to pay (red) and who gets money back (green). Tap a bubble to see that person’s full statement.',
+    short: 'Each person has their own bubble colour. A − amount means they have to pay; + means they get money back. Tap a bubble to see that person’s full statement.',
     more: [
       'Tap a trip name in the chips above the bubbles to switch trips.',
-      'Bubble size shows how big the balance is. Grey means fully settled.',
+      'Bubble size shows how big the balance is. A pale bubble with no sign means fully settled.',
       'Use “Open trip” for all details, or “+ Expense” to add a bill quickly.',
       'Totals of trips in different currencies are kept separate.'
     ]

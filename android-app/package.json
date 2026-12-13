@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Trip Splitter – group trip fund, expense splitting and settlement (Android, Capacitor)",
+  "description": "Trip Splitter \u2013 group trip fund, expense splitting and settlement (Android, Capacitor)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "test": "node --test tests/*.test.js",
     "sync": "vite build && cap sync android",
-    "gen:currencies": "node scripts/gen-currencies.mjs"
+    "gen:currencies": "node scripts/gen-currencies.mjs",
+    "build:pwa": "node scripts/build-pwa.mjs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "8.1.1",

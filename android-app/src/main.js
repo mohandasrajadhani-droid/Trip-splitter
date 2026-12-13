@@ -468,6 +468,12 @@ async function boot() {
     S.prefs = { ...S.prefs, ...(await S.store.getSetting('prefs', {})) };
     await render();
     if (isNative) { await backupSettings(); await syncBackupLog().catch(() => {}); }
+    if (!isNative && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('./sw.js').catch(e => console.warn('offline mode unavailable', e));
+    if (!isNative) {
+      let rs = null; try { rs = sessionStorage.getItem('ts.restored'); sessionStorage.removeItem('ts.restored'); } catch { /* none */ }
+      if (rs) await alertDlg(`Backup restored.${rs !== '-' ? `\n\nYour previous data was saved first as ${rs} (Backup → Backups in app storage).` : ''}`, 'Restore complete');
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') catchUpRecurring(); });
+    }
     await checkLegacyStorage().catch(e => console.warn(e));
     await catchUpRecurring();
     App.addListener?.('resume', () => catchUpRecurring());
